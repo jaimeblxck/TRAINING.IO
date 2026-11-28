@@ -2825,6 +2825,80 @@ function buildDebriefCard(it,onChange){
   draw();
   return card;
 }
+function raceReportItems(){
+  const out=[], seen={}, td=today(), all=getDebriefs();
+  getPlan().forEach((wk,w)=>wk.days.forEach((day,dI)=>{
+    const ds=slotDate(w,day.day||'Mon');
+    getDayActivities(w,dI).forEach((a,aI)=>{
+      if(a.type==='race'&&a.completed&&ds<=td){ const it={w:w,dI:dI,aI:aI,act:a,ds:ds}; seen[dbKey(it)]=1; out.push(it); }
+    });
+  }));
+  Object.keys(all).forEach(k=>{ const d=all[k]; if(d&&d.saved&&!seen[k]) out.push({orphan:true,key:k,ds:d.date||''}); });
+  out.sort((a,b)=>String(b.ds).localeCompare(String(a.ds)));
+  return out;
+}
+function raceReportInfo(it){
+  const d=it.orphan?(getDebriefs()[it.key]||{}):(getDebriefs()[dbKey(it)]||{});
+  const race=it.orphan?null:dbRaceFor(it), a=it.act||{};
+  const km=parseFloat(a.actualKm)||d.km||parseFloat(race&&race.km)||0, vert=parseFloat(a.actualVert)||d.vert||0;
+  const hrs=parseFloat(a.actualHrs)||d.hrs||0, goal=d.goal||(race&&race.targetTime)||'';
+  return {d:d,name:d.name||(race&&race.name)||a.label||'Race',km:km,vert:vert,hrs:hrs,goal:goal,
+    status:d.saved?'SAVED':(d.skipped?'SKIPPED':'NO REPORT')};
+}
+function showRaceReports(){
+  coachSheet('Race reports',(sheet,close)=>{
+    const items=raceReportItems();
+    if(!items.length) sheet.appendChild(div({style:{fontSize:'11px',color:'var(--text-dim)',lineHeight:'1.6',marginBottom:'12px'}},'No completed races logged yet. Log a session as a Race and it appears here.'));
+    const list=div({style:{display:'flex',flexDirection:'column',gap:'8px',marginBottom:'12px',maxHeight:'62vh',overflowY:'auto'}});
+    items.forEach(it=>{
+      const f=raceReportInfo(it), c=f.status==='SAVED'?'#00c875':(f.status==='SKIPPED'?'#ff9f43':'var(--text-mute)');
+      const top=div({style:{display:'flex',justifyContent:'space-between',alignItems:'baseline',gap:'8px'}},[
+        span({style:{fontSize:'13px',color:'var(--text)'}},f.name), span({style:{fontSize:'8.5px',letterSpacing:'0.1em',color:c,whiteSpace:'nowrap'}},f.status)]);
+      const bits=[]; if(f.km) bits.push((Math.round(f.km*10)/10)+'km'); if(f.vert) bits.push(calN(f.vert)+'m'); if(f.hrs) bits.push(dbHM(f.hrs)); if(f.goal) bits.push('goal '+f.goal);
+      const dt=it.ds?fmtDate(new Date(it.ds+'T12:00:00')):'';
+      const row=btn({style:{textAlign:'left',background:'var(--bg-card)',border:'1px solid var(--border)',borderLeft:'4px solid '+c,borderRadius:'10px',padding:'10px 12px',width:'100%'},
+        onclick:()=>{ close(); showRaceReport(it); }},[top,div({style:{fontSize:'10px',color:'var(--text-mute)',marginTop:'3px'}},dt+(bits.length?' \u00b7 '+bits.join(' \u00b7 '):''))]);
+      list.appendChild(row);
+    });
+    sheet.appendChild(list);
+    sheet.appendChild(btn({class:'btn-ghost',style:{width:'100%'},onclick:close},'Close'));
+  });
+}
+function showRaceReport(it){
+  const f=raceReportInfo(it), d=f.d;
+  const edit=(close)=>{ close&&close(); if(it.orphan) return; coachSheet('Race debrief',(sh,cl)=>{ const c=buildDebriefCard(it,()=>{ cl(); render(); }); c.style.marginBottom='0'; sh.appendChild(c); }); };
+  if(!it.orphan&&!d.saved){ edit(null); return; }
+  coachSheet(f.name,(sheet,close)=>{
+    sheet.appendChild(div({style:{fontSize:'10px',color:'var(--text-mute)',marginTop:'-6px',marginBottom:'12px'}},it.ds?fmtDate(new Date(it.ds+'T12:00:00')):''));
+    const g=div({style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:'8px',marginBottom:'12px'}});
+    const stat=(l,v)=>g.appendChild(div({style:{background:'var(--bg-input)',border:'1px solid var(--border)',borderRadius:'8px',padding:'8px 4px',textAlign:'center'}},[
+      div({style:{fontFamily:"'Bebas Neue',cursive",fontSize:'17px',lineHeight:'1',color:'var(--text)'}},v),div({style:{fontSize:'7.5px',letterSpacing:'0.1em',color:'var(--text-mute)',marginTop:'3px'}},l)]));
+    stat('FINISH',f.hrs?dbHM(f.hrs):'--'); stat('GOAL',f.goal||'--'); stat('RPE',d.rpe?String(d.rpe):'--');
+    stat('DISTANCE',f.km?(Math.round(f.km*10)/10)+'km':'--'); stat('VERT',f.vert?calN(f.vert)+'m':'--'); stat('CRAMP / GUT',(d.cramp||'-')+' / '+(d.gut||'-'));
+    sheet.appendChild(g);
+    const lab=t=>div({style:{fontSize:'9px',letterSpacing:'0.14em',color:'var(--text-mute)',margin:'12px 0 6px'}},t);
+    const secs=(d.sections||[]).filter(sc=>sc.touched);
+    if(secs.length){
+      sheet.appendChild(lab('FUEL'));
+      secs.forEach(sc=>{ const p=sc.plan||{}, tot=sc.mode==='total';
+        sheet.appendChild(div({style:{fontSize:'10.5px',color:'var(--text-dim)',lineHeight:'1.6'}},
+          sc.from+'-'+(sc.to||'end')+(sc.unit==='km'?' km':'')+': '+sc.carb+(tot?' g':' g/hr')+' carbs'+(p.carb!=null?' (plan '+p.carb+')':'')+' \u00b7 '+sc.fluid+(tot?' ml':' ml/hr')+' fluid'+(p.fluid!=null?' (plan '+p.fluid+')':'')+' \u00b7 '+sc.sodium+(tot?' mg':' mg/L')+' sodium'+(p.sodium!=null?' (plan '+p.sodium+')':''))); });
+    }
+    const imp=d.imp, ls=imp&&imp.laps?dbLapStats(imp.laps):null;
+    if(ls){
+      sheet.appendChild(lab('PACING'));
+      sheet.appendChild(div({style:{fontSize:'10.5px',color:'var(--text-dim)',marginBottom:'6px'}},'1st half '+dbPace(ls.p1)+'/km \u00b7 2nd half '+dbPace(ls.p2)+'/km'+((imp.avgHr||ls.hrAvg)?' \u00b7 HR avg '+(imp.avgHr||ls.hrAvg):'')));
+      const ch=div({}); ch.innerHTML=dbChartHTML(imp.laps); sheet.appendChild(ch);
+    }
+    if(imp&&imp.note){ sheet.appendChild(lab('STRAVA READ')); sheet.appendChild(div({style:{fontSize:'11px',color:'var(--text-dim)',lineHeight:'1.6'}},imp.note)); }
+    sheet.appendChild(lab('RACE REPORT'));
+    sheet.appendChild(div({style:{fontSize:'11.5px',color:d.report?'var(--text)':'var(--text-mute)',lineHeight:'1.6',whiteSpace:'pre-wrap'}},d.report||'No written report.'));
+    const row=div({style:{display:'flex',gap:'8px',marginTop:'16px'}});
+    row.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:()=>{ close(); showRaceReports(); }},'Back'));
+    if(!it.orphan) row.appendChild(btn({class:'btn',style:{flex:'1'},onclick:()=>edit(close)},'Edit report'));
+    sheet.appendChild(row);
+  });
+}
 function openRaceDebrief(w,dI,aI){
   const act=getDayActivities(w,dI)[aI]; if(!act||act.type!=='race'||!act.completed) return;
   const ds=slotDate(w,(getPlan()[w]&&getPlan()[w].days[dI]&&getPlan()[w].days[dI].day)||'Mon');
@@ -2874,7 +2948,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='22 Nov r53';
+const APP_BUILD='29 Nov r54';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -3734,6 +3808,46 @@ function yearTotals(year){
   }); });
   return o;
 }
+// ---- rolling totals (Season tab) ----
+// HIST: daily Strava runs before the app's log began (21 Sep 2026): [km, vert m, hours]. Hours carry an allowance
+// for strength/other sessions so they line up with the YTD seed. Only used for the original install.
+const HIST={'2025-11-25':[22.02,562,2.52],'2025-11-27':[21.12,442,2.27],'2025-11-30':[21.50,413,2.31],'2025-12-02':[22.50,537,2.48],'2025-12-04':[8.36,206,0.93],'2025-12-06':[5.42,71,0.50],'2025-12-07':[20.95,403,1.91],'2025-12-09':[16.58,536,2.06],'2025-12-13':[16.13,285,1.73],'2025-12-14':[15.02,335,1.45],'2025-12-16':[10.55,127,1.05],'2025-12-18':[16.12,282,1.67],'2025-12-20':[15.01,263,1.48],'2025-12-21':[21.22,412,2.72],'2025-12-22':[11.58,125,1.22],'2025-12-23':[14.41,648,2.14],'2025-12-24':[17.59,284,1.82],'2025-12-25':[14.18,268,1.40],'2025-12-26':[6.03,73,0.64],'2025-12-27':[15.01,357,1.67],'2025-12-28':[22.51,644,2.56],'2025-12-30':[12.07,55,1.24],'2025-12-31':[23.51,563,2.72],'2026-01-01':[21.11,434,2.35],'2026-01-02':[7.50,83,0.80],'2026-01-03':[15.02,270,1.59],'2026-01-04':[25.31,699,2.66],'2026-01-06':[10.01,1112,2.66],'2026-01-07':[8.13,82,0.93],'2026-01-08':[16.11,264,1.76],'2026-01-09':[4.16,47,0.40],'2026-01-10':[9.02,193,1.08],'2026-01-11':[19.66,728,2.49],'2026-01-12':[13.51,289,1.61],'2026-01-13':[11.84,529,1.86],'2026-01-14':[8.00,0,0.91],'2026-01-21':[3.16,46,0.29],'2026-01-22':[14.58,251,1.59],'2026-01-23':[6.51,95,0.68],'2026-01-25':[22.62,825,2.90],'2026-01-26':[17.21,714,2.29],'2026-01-27':[12.01,196,1.28],'2026-01-29':[21.44,430,2.51],'2026-01-30':[10.33,101,1.13],'2026-01-31':[5.01,60,0.51],'2026-02-01':[34.51,658,3.95],'2026-02-03':[13.01,458,1.77],'2026-02-05':[17.46,312,1.85],'2026-02-06':[13.01,160,1.56],'2026-02-07':[11.26,25,1.21],'2026-02-08':[17.54,700,1.96],'2026-02-10':[15.50,283,1.83],'2026-02-12':[21.13,388,2.20],'2026-02-13':[15.02,70,1.63],'2026-02-14':[24.06,1099,3.07],'2026-02-15':[35.94,1694,4.74],'2026-02-16':[2.21,13,0.24],'2026-02-17':[17.39,384,2.08],'2026-02-19':[21.12,388,2.27],'2026-02-22':[1.83,28,0.40],'2026-02-24':[10.51,116,1.09],'2026-02-26':[20.01,382,2.17],'2026-02-27':[12.42,161,1.43],'2026-02-28':[24.26,1122,3.16],'2026-03-01':[33.01,945,3.93],'2026-03-03':[12.28,211,1.49],'2026-03-05':[14.67,339,1.67],'2026-03-06':[21.12,386,2.28],'2026-03-07':[19.17,820,2.68],'2026-03-08':[15.01,260,1.70],'2026-03-10':[11.06,161,1.37],'2026-03-12':[13.01,193,1.39],'2026-03-13':[5.01,101,0.51],'2026-03-14':[45.42,1705,4.79],'2026-03-15':[10.52,123,1.07],'2026-03-17':[14.01,76,1.53],'2026-03-19':[14.59,227,1.60],'2026-03-20':[21.11,394,2.42],'2026-03-21':[15.40,0,1.16],'2026-03-22':[24.01,1111,3.06],'2026-03-23':[3.23,35,0.38],'2026-03-24':[13.11,160,1.42],'2026-03-26':[11.69,527,1.58],'2026-03-27':[21.12,490,2.33],'2026-03-28':[24.35,1111,2.96],'2026-03-29':[31.01,1001,3.98],'2026-03-31':[14.02,44,1.24],'2026-04-02':[17.67,310,1.87],'2026-04-03':[50.02,2213,8.73],'2026-04-04':[5.35,59,0.57],'2026-04-05':[25.36,1272,3.44],'2026-04-06':[21.08,681,2.89],'2026-04-07':[17.54,53,1.55],'2026-04-08':[13.03,170,1.43],'2026-04-09':[17.74,319,1.84],'2026-04-11':[6.01,35,0.62],'2026-04-12':[21.93,502,2.31],'2026-04-13':[5.01,58,0.51],'2026-04-14':[15.10,46,1.33],'2026-04-16':[12.10,615,1.77],'2026-04-17':[21.43,417,2.49],'2026-04-18':[24.02,1109,2.99],'2026-04-19':[34.02,1537,4.41],'2026-04-21':[13.06,156,1.61],'2026-04-23':[17.57,295,1.85],'2026-04-24':[21.45,427,2.52],'2026-04-25':[17.02,832,3.12],'2026-04-26':[46.83,2501,7.10],'2026-04-28':[4.36,54,0.50],'2026-04-30':[22.84,363,2.34],'2026-05-01':[21.43,432,2.57],'2026-05-02':[24.31,1118,2.96],'2026-05-03':[32.27,1176,4.96],'2026-05-05':[13.01,45,1.19],'2026-05-07':[17.51,310,1.85],'2026-05-08':[20.02,366,2.45],'2026-05-09':[10.29,545,1.52],'2026-05-12':[7.90,74,0.90],'2026-05-13':[10.51,111,1.03],'2026-05-15':[3.40,47,0.32],'2026-05-16':[101.63,4158,13.14],'2026-05-21':[2.71,31,0.27],'2026-05-23':[10.54,119,1.06],'2026-05-24':[13.16,232,1.43],'2026-05-27':[2.00,300,0.48],'2026-05-28':[17.61,304,2.06],'2026-05-29':[10.20,298,1.05],'2026-05-30':[16.52,699,1.89],'2026-05-31':[20.50,1268,3.89],'2026-06-02':[13.02,49,1.14],'2026-06-03':[3.00,450,0.60],'2026-06-04':[12.25,523,1.39],'2026-06-05':[20.02,381,2.24],'2026-06-06':[36.76,2194,5.90],'2026-06-09':[13.01,45,1.11],'2026-06-10':[3.50,525,0.70],'2026-06-11':[13.61,604,1.57],'2026-06-12':[20.02,373,2.25],'2026-06-13':[20.70,465,2.23],'2026-06-14':[21.43,1391,3.55],'2026-06-16':[15.91,45,1.31],'2026-06-17':[3.50,525,0.70],'2026-06-18':[14.02,615,1.70],'2026-06-19':[18.52,339,2.10],'2026-06-20':[19.32,466,2.24],'2026-06-21':[25.70,285,1.96],'2026-06-23':[15.16,47,1.37],'2026-06-24':[3.50,525,0.70],'2026-06-25':[15.81,726,1.82],'2026-06-26':[20.01,374,2.31],'2026-06-27':[24.15,1094,3.17],'2026-06-28':[21.49,1357,3.91],'2026-06-30':[15.73,45,1.31],'2026-07-01':[3.80,570,0.70],'2026-07-02':[24.15,1127,2.76],'2026-07-03':[43.62,2862,8.74],'2026-07-04':[6.02,59,0.65],'2026-07-05':[10.22,385,1.24],'2026-07-07':[13.56,602,1.55],'2026-07-08':[14.62,44,1.20],'2026-07-09':[13.61,602,1.57],'2026-07-10':[24.28,1104,2.74],'2026-07-11':[10.96,356,1.28],'2026-07-12':[34.90,2084,5.35],'2026-07-14':[11.25,475,1.33],'2026-07-15':[15.36,41,1.20],'2026-07-16':[13.63,597,1.58],'2026-07-17':[24.28,1113,3.08],'2026-07-18':[42.22,2859,6.75],'2026-07-19':[8.28,35,0.93],'2026-07-21':[11.25,481,1.35],'2026-07-22':[15.33,48,1.20],'2026-07-23':[13.59,605,1.60],'2026-07-24':[24.29,1118,2.80],'2026-07-25':[21.17,1374,3.51],'2026-07-26':[42.38,2542,5.80],'2026-07-28':[11.23,482,1.27],'2026-07-29':[15.45,53,1.20],'2026-07-31':[30.61,1216,3.42],'2026-08-01':[13.29,234,1.44],'2026-08-02':[31.02,1983,4.78],'2026-08-04':[4.16,49,0.40],'2026-08-05':[13.02,41,1.05],'2026-08-06':[13.58,603,1.62],'2026-08-08':[24.47,1103,3.06],'2026-08-09':[51.09,3119,7.27],'2026-08-12':[12.79,47,1.01],'2026-08-13':[16.08,584,1.69],'2026-08-14':[10.14,665,1.86],'2026-08-15':[17.52,307,1.94],'2026-08-16':[20.02,877,2.28],'2026-08-18':[13.21,42,1.01],'2026-08-20':[10.13,659,1.91],'2026-08-21':[10.02,374,1.04],'2026-08-22':[13.25,236,1.41],'2026-08-24':[7.02,54,0.73],'2026-08-25':[10.77,23,0.95],'2026-08-26':[5.03,316,0.81],'2026-08-27':[9.44,95,1.01],'2026-08-28':[174.91,10227,31.31],'2026-09-05':[8.60,43,0.88],'2026-09-06':[10.48,256,1.18],'2026-09-08':[12.01,43,1.29],'2026-09-09':[21.12,103,2.28],'2026-09-10':[6.91,46,0.70],'2026-09-11':[15.01,68,1.54],'2026-09-12':[15.47,74,1.45],'2026-09-13':[7.52,27,0.75],'2026-09-14':[10.02,135,0.99],'2026-09-19':[8.52,124,0.78],'2026-09-20':[26.42,1059,4.16]};
+function histOn(){ return CFG.anchorStr==='2026-09-21'; }
+function dAdd(str,n){ const d=new Date(str+'T12:00:00'); d.setDate(d.getDate()+n); return localDateStr(d); }
+function dAddMonths(str,m){ const d=new Date(str+'T12:00:00'); d.setMonth(d.getMonth()+m); return localDateStr(d); }
+function rangeTotals(from,to){
+  const o={km:0,vert:0,hrs:0}, ct=CFG.countTypes||DEFAULT_COUNT_TYPES, on=histOn(), anc=CFG.anchorStr;
+  if(on){ for(const k in HIST){ if(k>=from&&k<=to&&k<anc){ o.km+=HIST[k][0]; o.vert+=HIST[k][1]; o.hrs+=HIST[k][2]; } } }
+  getPlan().forEach((wk,wi)=>{ wk.days.forEach((d,di)=>{
+    const ds=slotDate(wi,d.day); if(ds<from||ds>to) return; if(on&&ds<anc) return;
+    getDayActivities(wi,di).forEach(a=>{
+      if(!a.completed||a.type==='rest'||ct.indexOf(a.type||'easy')<0) return;
+      const e=actEffective(a); o.km+=e.km||0; o.vert+=e.vert||0; o.hrs+=e.hrs||0;
+    });
+  }); });
+  return o;
+}
+function fmtHrs(h){ return (h<10?(Math.round(h*10)/10).toFixed(1):String(Math.round(h)))+'h'; }
+function buildRollingTotals(){
+  const td=today(), yr=+td.slice(0,4);
+  const rows=[['Last 7 days',dAdd(td,-6)],['Last 4 weeks',dAdd(td,-27)],['Last 3 months',dAdd(dAddMonths(td,-3),1)],['Last 6 months',dAdd(dAddMonths(td,-6),1)]];
+  const data=rows.map(r=>[r[0],rangeTotals(r[1],td)]);
+  const yt=yearTotals(yr); data.push(['Year to date',{km:yt.km,vert:yt.vert,hrs:yt.hrs}]);
+  data.push(['Rolling 1 year',rangeTotals(dAdd(dAddMonths(td,-12),1),td)]);
+  const g=div({style:{display:'grid',gridTemplateColumns:'1.5fr 1fr 1fr 0.8fr',columnGap:'6px',alignItems:'baseline'}});
+  const hd=(t,right)=>div({style:{fontSize:'8px',letterSpacing:'0.12em',color:'var(--text-mute)',textAlign:right?'right':'left',paddingBottom:'5px',borderBottom:'1px solid var(--border)'}},t);
+  g.appendChild(hd('PERIOD')); g.appendChild(hd('KM',1)); g.appendChild(hd('VERT M',1)); g.appendChild(hd('TIME',1));
+  data.forEach((r,i)=>{
+    const bt='none', pad={padding:'6px 0 5px',borderTop:bt};
+    g.appendChild(div({style:Object.assign({fontSize:'11px',color:'var(--text-dim)'},pad)},r[0]));
+    g.appendChild(div({style:Object.assign({fontSize:'12px',textAlign:'right',fontVariantNumeric:'tabular-nums',color:'var(--text)'},pad)},Math.round(r[1].km).toLocaleString('en-AU')));
+    g.appendChild(div({style:Object.assign({fontSize:'12px',textAlign:'right',fontVariantNumeric:'tabular-nums',color:'var(--text)'},pad)},Math.round(r[1].vert).toLocaleString('en-AU')));
+    g.appendChild(div({style:Object.assign({fontSize:'12px',textAlign:'right',fontVariantNumeric:'tabular-nums',color:'var(--text)'},pad)},fmtHrs(r[1].hrs)));
+  });
+  const w=div({}); w.appendChild(g);
+  if(histOn()) w.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'6px',lineHeight:'1.4'}},'Before 21 Sep these come from Strava runs, with hours including an allowance for strength. Year to date matches the totals strip above.'));
+  return w;
+}
 function buildBlockProgress(slim){
   const card=div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'10px',padding:'14px',marginBottom:'14px'}});
   try{
@@ -4017,10 +4131,13 @@ function renderSeason(){
 
   // races (editable here)
   wrap.appendChild(buildRacesCard());
+  (function(){ const n=raceReportItems().length;
+    wrap.appendChild(btn({style:{width:'100%',padding:'11px',margin:'0 0 12px',borderRadius:'10px',background:'var(--bg-card)',border:'1px solid var(--border)',color:'var(--text)',fontSize:'11px',letterSpacing:'0.1em',display:'flex',justifyContent:'space-between',alignItems:'center'},onclick:()=>showRaceReports()},
+      [span({},'RACE REPORTS'),span({style:{color:'var(--text-mute)'}},n+(n===1?' race':' races')+' \u203a')])); })();
 
   // totals to race
-  if(nextA){
-    const rw=weekIdxOfDate(nextA.date);
+  {
+    const rw=nextA?weekIdxOfDate(nextA.date):-1;
     // Still to run before race day: planned, not-yet-done sessions from today up to the day before the race
     let pk=0,pv=0,ph=0;
     const cntT=CFG.countTypes||DEFAULT_COUNT_TYPES;
@@ -4035,13 +4152,15 @@ function renderSeason(){
         });
       }
     }
-    let lk=0; for(let w=Math.max(0,cw-3);w<=cw;w++) lk+=weekLoggedKm(w);
     const tc=div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'14px',marginBottom:'12px'}});
     tc.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.14em',color:'var(--text-mute)',marginBottom:'8px'}},'TOTALS'));
     const line=(a,b)=>div({style:{display:'flex',justifyContent:'space-between',fontSize:'11px',padding:'4px 0'}},[span({style:{color:'var(--text-dim)'}},a),span({},b)]);
-    tc.appendChild(line('Logged, last 4 weeks',Math.round(lk)+'km'));
-    tc.appendChild(line('Still to run before '+nextA.name.split(' ')[0],Math.round(pk)+'km \u00b7 '+calN(pv)+'m \u00b7 '+calHm(ph)));
-    tc.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'4px'}},'Planned sessions not yet done, from today to the day before the race. The race itself is not counted.'));
+    tc.appendChild(buildRollingTotals());
+    if(nextA){
+      tc.appendChild(div({style:{height:'1px',background:'var(--border)',margin:'10px 0 6px'}}));
+      tc.appendChild(line('Still to run before '+nextA.name.split(' ')[0],Math.round(pk)+'km \u00b7 '+calN(pv)+'m \u00b7 '+calHm(ph)));
+      tc.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'4px'}},'Planned sessions not yet done, from today to the day before the race. The race itself is not counted.'));
+    }
     wrap.appendChild(tc);
   }
   wrap.appendChild(buildCoachCard());
@@ -4205,6 +4324,71 @@ function calHm(h){
 }
 function calN(v){ return Math.round(v).toLocaleString('en-US'); }
 
+let PLAN_VIEW=(function(){ try{ return localStorage.getItem('utmb_planview_v1')==='weeks'?'weeks':'sessions'; }catch(e){ return 'sessions'; } })();
+let WK_RANGE=null;
+function setPlanView(v){ PLAN_VIEW=v; try{ localStorage.setItem('utmb_planview_v1',v); }catch(e){} CAL_SCROLL=true; render(); }
+function saveWeekTarget(wIdx,patch){
+  const nt=Object.assign({},TARGETS[wIdx]||{week:wIdx+1},patch,{manual:true,set:true});
+  if(!nt.type) nt.type='BUILD';
+  delete nt.auto; TARGETS[wIdx]=nt; S.set(SK.targets,TARGETS);
+}
+function buildWeeksView(){
+  const plan=getPlan(), nW=plan.length, cw=curWeek(), wrap=div({});
+  if(!WK_RANGE){ const fw=(EDIT_WEEK||cw)-1; WK_RANGE={lo:Math.max(0,fw-2),hi:Math.min(nW-1,fw+9)}; }
+  const fw0=(EDIT_WEEK||cw)-1; WK_RANGE.lo=Math.max(0,Math.min(WK_RANGE.lo,fw0)); WK_RANGE.hi=Math.min(nW-1,Math.max(WK_RANGE.hi,fw0));
+  const rg=WK_RANGE;
+  const moreBtn=(label,onclick)=>btn({style:{width:'100%',padding:'9px',margin:'0 0 8px',borderRadius:'8px',background:'var(--bg-input)',border:'1px dashed var(--border-btn)',color:'var(--text-dim)',fontSize:'10px',letterSpacing:'0.06em'},onclick},label);
+  wrap.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',margin:'0 4px 8px',lineHeight:'1.4'}},'Tap a type or target to edit. Under each target: logged so far of planned from sessions.'));
+  if(rg.lo>0){ const k=Math.min(8,rg.lo); wrap.appendChild(moreBtn('\u25b2 Show '+k+' earlier week'+(k>1?'s':'')+' ('+rg.lo+' hidden)',()=>{ WK_RANGE={lo:Math.max(0,rg.lo-8),hi:rg.hi}; CAL_SCROLL=false; render(); })); }
+  plan.forEach((week,wIdx)=>{
+    if(wIdx<rg.lo||wIdx>rg.hi) return;
+    const wn=wIdx+1, t=TARGETS[wIdx], known=typeKnown(t,wIdx), curType=known?t.type:'';
+    const col=known?(WTC[t.type]||'#555'):'var(--border-btn)', wd=weekDates(wIdx), wp=weekPlanned(wIdx);
+    const row=div({id:wn===EDIT_WEEK?'cal-focus':'cal-w'+wn,style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderLeft:'4px solid '+col,borderRadius:'10px',padding:'6px 8px 7px',marginBottom:'6px'}});
+    const top=div({style:{display:'flex',alignItems:'center',gap:'6px',marginBottom:'5px'}});
+    top.appendChild(span({style:{fontSize:'10px',color:'var(--text)',fontWeight:'700',minWidth:'24px'}},'W'+wn));
+    top.appendChild(span({style:{fontSize:'9.5px',color:'var(--text-mute)',whiteSpace:'nowrap'}},fmtDate(wd.mon)+' - '+fmtDate(wd.sun)));
+    if(wn===cw) top.appendChild(span({style:{fontSize:'8px',color:'#b8ff4f'}},'NOW'));
+    const sel=el('select',{'aria-label':'Week type'});
+    sel.style.cssText='margin-left:auto;font-size:10px;letter-spacing:0.04em;padding:3px 4px;border-radius:6px;background:var(--bg-input);color:'+(known?col:'var(--text-mute)')+';border:1px solid '+(known?col:'var(--border)')+';font-weight:700;';
+    const o0=el('option',{value:''},'- type -'); sel.appendChild(o0);
+    WEEK_TYPES.forEach(wt=>sel.appendChild(el('option',{value:wt},wt)));
+    sel.value=curType;
+    sel.addEventListener('change',()=>{ if(!sel.value) return; const y=window.scrollY; saveWeekTarget(wIdx,{type:sel.value}); render(); try{ window.scrollTo(0,y); }catch(e){} });
+    top.appendChild(sel);
+    row.appendChild(top);
+    const logged=(function(){ let km=0,v=0,h=0; for(let d=0;d<7;d++){ const q=getDayTotals(wIdx,d); km+=q.km; v+=q.vert; h+=q.hrs; } return {km:km,vert:v,hrs:h}; })();
+    const stock=isStockValues(t);
+    const grid=div({style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:'6px'}});
+    const cell=(key,unit,lv,pv,fmt)=>{
+      const c=div({style:{minWidth:'0'}});
+      const raw=(!stock&&t&&parseFloat(t[key])>0)?String(t[key]):'';
+      const i=el('input',{type:'number',inputmode:'decimal',placeholder:pv>0?fmt(pv):'-','aria-label':'Target '+unit});
+      i.value=raw;
+      i.style.cssText='width:100%;box-sizing:border-box;font-size:13px;padding:4px 5px;border-radius:6px;background:var(--bg-input);border:1px solid var(--border);color:var(--text);text-align:right;';
+      i.addEventListener('change',()=>{ const p={}; p[key]=parseFloat(i.value)||0; const cur=TARGETS[wIdx]||{};
+        ['km','vert','hrs'].forEach(k=>{ if(k!==key) p[k]=(!isStockValues(cur)&&parseFloat(cur[k]))||0; });
+        if(!(cur.type&&typeKnown(cur,wIdx))) p.type=cur.type||'BUILD';
+        saveWeekTarget(wIdx,p); });
+      c.appendChild(div({style:{display:'flex',alignItems:'center',gap:'4px'}},[i,span({style:{fontSize:'8.5px',color:'var(--text-mute)'}},unit)]));
+      c.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-dim)',textAlign:'right',marginTop:'2px',paddingRight:'20px',whiteSpace:'nowrap',overflow:'hidden'}},
+        [span({style:{color:'#00c875'}},fmt(lv)),document.createTextNode(wp?' of '+fmt(pv):'')]));
+      return c;
+    };
+    const fk=v=>String(Math.round(v)), fv=v=>calN(v), fh=v=>calHm(v);
+    grid.appendChild(cell('km','km',logged.km,wp?wp.km:0,fk));
+    grid.appendChild(cell('vert','m',logged.vert,wp?wp.vert:0,fv));
+    grid.appendChild(cell('hrs','h',logged.hrs,wp?wp.hrs:0,fh));
+    row.appendChild(grid);
+    const tk=(!stock&&t&&parseFloat(t.km)>0)?parseFloat(t.km):(wp?wp.km:0);
+    const bar=div({style:{height:'3px',background:'var(--border)',borderRadius:'2px',marginTop:'5px',overflow:'hidden'}});
+    bar.appendChild(div({style:{height:'100%',width:(tk>0?Math.min(100,logged.km/tk*100):0)+'%',background:'#b8ff4f',borderRadius:'2px'}}));
+    row.appendChild(bar);
+    wrap.appendChild(row);
+  });
+  if(rg.hi<nW-1){ const k=Math.min(8,nW-1-rg.hi); wrap.appendChild(moreBtn('\u25bc Show '+k+' later week'+(k>1?'s':'')+' ('+(nW-1-rg.hi)+' hidden)',()=>{ WK_RANGE={lo:rg.lo,hi:Math.min(nW-1,rg.hi+8)}; CAL_SCROLL=false; render(); })); }
+  return wrap;
+}
 function renderPlan(){
   if(EDIT_WEEK===null) EDIT_WEEK=curWeek();
   const plan=getPlan();
@@ -4227,13 +4411,22 @@ function renderPlan(){
 
   const hdr=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',margin:'4px 2px 8px'}});
   hdr.appendChild(span({style:{fontSize:'10px',letterSpacing:'0.14em',color:'var(--text-mute)'}},'CALENDAR'));
-  const hgrp=div({style:{display:'flex',gap:'6px'}});
+  const hgrp=div({style:{display:'flex',gap:'6px',alignItems:'center'}});
+  (function(){ const tg=div({style:{display:'flex',border:'1px solid var(--border-btn)',borderRadius:'6px',overflow:'hidden'}});
+    [['weeks','WEEKS'],['sessions','SESSIONS']].forEach(p=>{ const on=PLAN_VIEW===p[0];
+      tg.appendChild(btn({'aria-pressed':on?'true':'false',style:{fontSize:'8.5px',padding:'3px 7px',letterSpacing:'0.04em',border:'none',borderRadius:'0',background:on?'#b8ff4f':'var(--bg-btn)',color:on?'#0a0a16':'var(--text-dim)',fontWeight:on?'700':'400'},onclick:()=>{ if(!on) setPlanView(p[0]); }},p[1])); });
+    hgrp.appendChild(tg); })();
   hgrp.appendChild(btn({style:{fontSize:'9px',padding:'3px 9px',borderRadius:'6px',background:'var(--bg-btn)',border:'1px solid var(--border-btn)',color:'var(--text-dim)'},
     onclick:()=>showCoachHub()},'COACH'));
   hgrp.appendChild(btn({style:{fontSize:'9px',padding:'3px 9px',borderRadius:'6px',background:'var(--bg-btn)',border:'1px solid var(--border-btn)',color:'#b8ff4f'},
-    onclick:()=>{EDIT_WEEK=cw;EXPANDED_DAY=null;CAL_SCROLL=true;CAL_RANGE=null;render();}},'TODAY'));
+    onclick:()=>{EDIT_WEEK=cw;EXPANDED_DAY=null;CAL_SCROLL=true;CAL_RANGE=null;WK_RANGE=null;render();}},'TODAY'));
   hdr.appendChild(hgrp);
   wrap.appendChild(hdr);
+  if(PLAN_VIEW==='weeks'){
+    wrap.appendChild(buildWeeksView());
+    if(CAL_SCROLL){ CAL_SCROLL=false; setTimeout(()=>{ try{ const f=document.getElementById('cal-focus'); if(f&&f.scrollIntoView) f.scrollIntoView({block:'start'}); }catch(e){} },30); }
+    return wrap;
+  }
   const dow=div({style:{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:'3px',paddingLeft:'5px',marginBottom:'4px'}});
   ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].forEach(d=>dow.appendChild(div({style:{textAlign:'center',fontSize:'9px',color:'var(--text-mute)'}},d)));
   if(rg.lo>0){
