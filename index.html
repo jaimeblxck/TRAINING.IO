@@ -2894,7 +2894,7 @@ function showRaceReport(it){
     sheet.appendChild(lab('RACE REPORT'));
     sheet.appendChild(div({style:{fontSize:'11.5px',color:d.report?'var(--text)':'var(--text-mute)',lineHeight:'1.6',whiteSpace:'pre-wrap'}},d.report||'No written report.'));
     const row=div({style:{display:'flex',gap:'8px',marginTop:'16px'}});
-    row.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:()=>{ close(); showRaceReports(); }},'Back'));
+    row.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:close},'Close'));
     if(!it.orphan) row.appendChild(btn({class:'btn',style:{flex:'1'},onclick:()=>edit(close)},'Edit report'));
     sheet.appendChild(row);
   });
@@ -3998,31 +3998,40 @@ function buildRacesCard(onAfter){
   }
 
   const racesContainer=div({});
-  let openRace=null;
+  let openRace=null, compShown=3;
   const isBlankRace=r=>!!r&&!r.name&&!r.date;
   function renderRacesEditor(){
     racesContainer.innerHTML='';
     if(!cfgForm.races) cfgForm.races=[];
     const td0=today();
-    const order=cfgForm.races.map((r,i)=>({r,i})).sort((a,b)=>((a.r.date||'9999')>=td0?0:1)-((b.r.date||'9999')>=td0?0:1)||(a.r.date||'9999').localeCompare(b.r.date||'9999'));
+    const isPastR=r=>!!r.date&&r.date<td0;
+    const order=cfgForm.races.map((r,i)=>({r,i})).sort((a,b)=>(isPastR(a.r)?1:0)-(isPastR(b.r)?1:0)||(isPastR(a.r)?-1:1)*(a.r.date||'9999').localeCompare(b.r.date||'9999'));
+    const nUp=order.filter(o=>!isPastR(o.r)).length, nPast=order.length-nUp; let lastGrp=null;
+    const grpHdr=(t,n,first)=>div({style:{display:'flex',alignItems:'center',gap:'8px',margin:first?'0 0 2px':'16px 0 2px'}},[
+      span({style:{fontSize:'9px',letterSpacing:'0.14em',color:'var(--text)',fontWeight:'700'}},t),
+      span({style:{fontSize:'9px',color:'var(--text-mute)'}},String(n)),
+      div({style:{flex:'1',height:'1px',background:'var(--border)'}})]);
     if(!order.length) racesContainer.appendChild(div({style:{fontSize:'11px',color:'var(--text-dim)',padding:'6px 0'}},'No races yet.'));
-    order.forEach(({r,i})=>{
+    const drawRace=({r,i},rpt)=>{
       const past=!!r.date&&r.date<td0; const pc=prioColor(r.prio||guessPrio(r)); const isOpen=openRace===i;
       const toggle=()=>{
         let target=isOpen?null:i;
         if(openRace!==null&&isBlankRace(cfgForm.races[openRace])){ cfgForm.races.splice(openRace,1); if(target!==null&&target>openRace) target--; saveRaces(); }
         openRace=target; renderRacesEditor();
       };
-      const row=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 0',borderBottom:'1px solid var(--border)',opacity:past?'0.65':'1',cursor:'pointer'},onclick:toggle});
+      const row=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 0',borderBottom:'1px solid var(--border)',opacity:past&&!rpt?'0.65':'1',cursor:'pointer'},onclick:rpt?(()=>showRaceReport(rpt)):toggle});
       const lft=div({style:{display:'flex',alignItems:'center',gap:'8px',minWidth:0}});
       lft.appendChild(span({style:{fontSize:'9px',letterSpacing:'0.06em',padding:'4px 8px',borderRadius:'6px',border:'1px solid '+pc,color:pc,background:pc+'14',flexShrink:'0'}},r.prio||guessPrio(r)));
       const inf=div({style:{minWidth:0}});
       inf.appendChild(div({style:{fontSize:'12px',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},r.name||'New race'));
       inf.appendChild(div({style:{fontSize:'9.5px',color:'var(--text-mute)',marginTop:'2px'}},r.date&&validDateStr(r.date)?fmtDate(new Date(r.date+'T12:00:00'))+(past?' \u00b7 finished':''):'No date yet'));
+      if(rpt){ const f=raceReportInfo(rpt), sc=f.status==='SAVED'?'#00c875':(f.status==='SKIPPED'?'#ff9f43':'var(--text-mute)');
+        inf.appendChild(div({style:{fontSize:'9.5px',marginTop:'2px',color:'var(--text-mute)'}},[document.createTextNode((f.hrs?dbHM(f.hrs)+' \u00b7 ':'')),span({style:{color:sc,letterSpacing:'0.06em'}},f.status==='SAVED'?'REPORT SAVED':(f.status==='SKIPPED'?'REPORT SKIPPED':'NO REPORT YET'))])); }
       lft.appendChild(inf); row.appendChild(lft);
       const rgt=div({style:{textAlign:'right',flexShrink:'0',marginLeft:'8px'}});
-      rgt.appendChild(div({style:{fontSize:'11px',color:past?'var(--text-mute)':pc}},r.date&&validDateStr(r.date)?(past?weeksBetween(r.date,td0)+' wks ago':daysTo(r.date)+'d'):'--'));
-      rgt.appendChild(div({style:{fontSize:'8px',letterSpacing:'0.1em',color:'var(--text-mute)',marginTop:'2px'}},isOpen?'CLOSE':'EDIT'));
+      rgt.appendChild(div({style:{fontSize:'11px',color:past?'var(--text-mute)':pc}},r.date&&validDateStr(r.date)?(past?(weeksBetween(r.date,td0)<1?'this week':weeksBetween(r.date,td0)+' wks ago'):daysTo(r.date)+'d'):'--'));
+      if(rpt) rgt.appendChild(btn({style:{fontSize:'8px',letterSpacing:'0.1em',color:'var(--text-dim)',marginTop:'3px',padding:'3px 8px',border:'1px solid var(--border-btn)',borderRadius:'5px',background:'var(--bg-btn)'},onclick:e=>{ e.stopPropagation(); toggle(); }},isOpen?'CLOSE':'EDIT'));
+      else rgt.appendChild(div({style:{fontSize:'8px',letterSpacing:'0.1em',color:'var(--text-mute)',marginTop:'2px'}},isOpen?'CLOSE':'EDIT'));
       row.appendChild(rgt);
       racesContainer.appendChild(row);
       if(!isOpen) return;
@@ -4097,9 +4106,8 @@ function buildRacesCard(onAfter){
       raceCard.appendChild(row3);
       raceCard.appendChild(div({style:{fontSize:'8px',color:'#444',marginTop:'5px',lineHeight:'1.5'}},'Distance and Vert are both optional -- fill in both to show this race\'s vert ratio on the Trends page. Target time is used for the fuel race plan.'));
       racesContainer.appendChild(raceCard);
-    });
-    // Add race button
-    racesContainer.appendChild(btn({style:{padding:'8px 12px',borderRadius:'5px',fontSize:'10px',background:'var(--bg-input)',border:'1px dashed var(--border-btn)',color:'var(--text-mute)',width:'100%'},
+    };
+    const addRaceBtn=(btn({style:{padding:'8px 12px',borderRadius:'5px',fontSize:'10px',background:'var(--bg-input)',border:'1px dashed var(--border-btn)',color:'var(--text-mute)',width:'100%'},
       onclick:()=>{
         if(!cfgForm.races) cfgForm.races=[];
         if(openRace!==null&&isBlankRace(cfgForm.races[openRace])) cfgForm.races.splice(openRace,1);
@@ -4108,10 +4116,36 @@ function buildRacesCard(onAfter){
         saveRaces();
         renderRacesEditor();
       }},'+ Add race'));
+    const upc=order.filter(o=>!isPastR(o.r)), pastO=order.filter(o=>isPastR(o.r));
+    racesContainer.appendChild(grpHdr('UPCOMING',upc.length,true));
+    if(!upc.length) racesContainer.appendChild(div({style:{fontSize:'11px',color:'var(--text-dim)',padding:'6px 0'}},'No upcoming races.'));
+    upc.forEach(o=>drawRace(o));
+    addRaceBtn.style.marginTop='8px';
+    racesContainer.appendChild(addRaceBtn);
+    // completed: races whose date has passed, joined to their logged result / report
+    const reps=raceReportItems(), used={}, kOf=x=>x.orphan?x.key:dbKey(x);
+    const entries=pastO.map(o=>{ let it=null, bd=4; reps.forEach(x=>{ if(used[kOf(x)]||!x.ds||!o.r.date) return; const df=Math.abs(Math.round((new Date(x.ds+'T12:00:00')-new Date(o.r.date+'T12:00:00'))/86400000)); if(df<bd){ bd=df; it=x; } }); if(it) used[kOf(it)]=1; return {o:o,it:it,date:o.r.date||''}; });
+    reps.forEach(it=>{ if(!used[kOf(it)]) entries.push({o:null,it:it,date:it.ds||''}); });
+    entries.sort((a,b)=>String(b.date).localeCompare(String(a.date)));
+    if(entries.length){
+      racesContainer.appendChild(grpHdr('COMPLETED',entries.length,false));
+      entries.slice(0,compShown).forEach(e=>{
+        if(e.o){ drawRace(e.o,e.it); return; }
+        const f=raceReportInfo(e.it), sc=f.status==='SAVED'?'#00c875':(f.status==='SKIPPED'?'#ff9f43':'var(--text-mute)');
+        const row=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',padding:'8px 0',borderBottom:'1px solid var(--border)',cursor:'pointer'},onclick:()=>showRaceReport(e.it)});
+        row.appendChild(div({style:{minWidth:0}},[div({style:{fontSize:'12px'}},f.name),
+          div({style:{fontSize:'9.5px',color:'var(--text-mute)',marginTop:'2px'}},[document.createTextNode((e.date?fmtDate(new Date(e.date+'T12:00:00'))+' \u00b7 ':'')+(f.hrs?dbHM(f.hrs)+' \u00b7 ':'')),span({style:{color:sc,letterSpacing:'0.06em'}},f.status==='SAVED'?'REPORT SAVED':(f.status==='SKIPPED'?'REPORT SKIPPED':'NO REPORT YET'))])]));
+        row.appendChild(span({style:{fontSize:'12px',color:'var(--text-mute)'}},'\u203a'));
+        racesContainer.appendChild(row);
+      });
+      if(entries.length>compShown){ const n=Math.min(3,entries.length-compShown);
+        racesContainer.appendChild(btn({style:{padding:'8px 12px',borderRadius:'5px',fontSize:'10px',background:'var(--bg-input)',border:'1px dashed var(--border-btn)',color:'var(--text-mute)',width:'100%',marginTop:'8px'},
+          onclick:()=>{ compShown+=3; renderRacesEditor(); }},'Show '+n+' older ('+(entries.length-compShown)+' not shown)')); }
+    }
   }
   renderRacesEditor();
   racesCard.appendChild(racesContainer);
-  racesCard.appendChild(div({style:{fontSize:'9px',color:'var(--text-mute)',lineHeight:'1.6'}},'Changes save as you type. Tap a race to edit it. A races drive the countdown and taper; B races only get a race week.'));
+  racesCard.appendChild(div({style:{fontSize:'9px',color:'var(--text-mute)',lineHeight:'1.6'}},'Changes save as you type. Tap EDIT to change a race; tap a completed race to open its report. A races drive the countdown and taper; B races only get a race week.'));
   const savRaceBtn=btn({class:'btn',onclick:()=>{
     if(openRace!==null&&isBlankRace(cfgForm.races[openRace])) cfgForm.races.splice(openRace,1);
     openRace=null; saveRaces(); renderRacesEditor();
@@ -4131,9 +4165,6 @@ function renderSeason(){
 
   // races (editable here)
   wrap.appendChild(buildRacesCard());
-  (function(){ const n=raceReportItems().length;
-    wrap.appendChild(btn({style:{width:'100%',padding:'11px',margin:'0 0 12px',borderRadius:'10px',background:'var(--bg-card)',border:'1px solid var(--border)',color:'var(--text)',fontSize:'11px',letterSpacing:'0.1em',display:'flex',justifyContent:'space-between',alignItems:'center'},onclick:()=>showRaceReports()},
-      [span({},'RACE REPORTS'),span({style:{color:'var(--text-mute)'}},n+(n===1?' race':' races')+' \u203a')])); })();
 
   // totals to race
   {
@@ -4326,7 +4357,28 @@ function calN(v){ return Math.round(v).toLocaleString('en-US'); }
 
 let PLAN_VIEW=(function(){ try{ return localStorage.getItem('utmb_planview_v1')==='weeks'?'weeks':'sessions'; }catch(e){ return 'sessions'; } })();
 let WK_RANGE=null;
-function setPlanView(v){ PLAN_VIEW=v; try{ localStorage.setItem('utmb_planview_v1',v); }catch(e){} CAL_SCROLL=true; render(); }
+let ANCHOR_WEEK=null;
+function topVisibleWeek(){
+  try{ const els=document.querySelectorAll('[data-wn]'); let best=null;
+    for(let k=0;k<els.length;k++){ const r=els[k].getBoundingClientRect(); if(r.bottom>60){ best=+els[k].getAttribute('data-wn'); break; } }
+    return best; }catch(e){ return null; }
+}
+function setPlanView(v){
+  const a=topVisibleWeek(), nW=getPlan().length;
+  PLAN_VIEW=v; try{ localStorage.setItem('utmb_planview_v1',v); }catch(e){}
+  if(a){
+    const i=a-1;
+    if(CAL_RANGE){ CAL_RANGE.lo=Math.min(CAL_RANGE.lo,i); CAL_RANGE.hi=Math.max(CAL_RANGE.hi,i); } else CAL_RANGE={lo:Math.max(0,i-1),hi:Math.min(nW-1,i+2)};
+    if(WK_RANGE){ WK_RANGE.lo=Math.min(WK_RANGE.lo,i); WK_RANGE.hi=Math.max(WK_RANGE.hi,i); } else WK_RANGE={lo:Math.max(0,i-2),hi:Math.min(nW-1,i+9)};
+    ANCHOR_WEEK=a; CAL_SCROLL=false;
+  } else CAL_SCROLL=true;
+  render();
+}
+function doAnchorScroll(){
+  if(ANCHOR_WEEK===null) return; const a=ANCHOR_WEEK; ANCHOR_WEEK=null;
+  const go=()=>{ try{ const f=document.querySelector('[data-wn="'+a+'"]'); if(f){ const y=f.getBoundingClientRect().top+window.scrollY-60; window.scrollTo(0,Math.max(0,y)); } }catch(e){} };
+  setTimeout(go,30); setTimeout(go,250);
+}
 function saveWeekTarget(wIdx,patch){
   const nt=Object.assign({},TARGETS[wIdx]||{week:wIdx+1},patch,{manual:true,set:true});
   if(!nt.type) nt.type='BUILD';
@@ -4344,7 +4396,7 @@ function buildWeeksView(){
     if(wIdx<rg.lo||wIdx>rg.hi) return;
     const wn=wIdx+1, t=TARGETS[wIdx], known=typeKnown(t,wIdx), curType=known?t.type:'';
     const col=known?(WTC[t.type]||'#555'):'var(--border-btn)', wd=weekDates(wIdx), wp=weekPlanned(wIdx);
-    const row=div({id:wn===EDIT_WEEK?'cal-focus':'cal-w'+wn,style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderLeft:'4px solid '+col,borderRadius:'10px',padding:'6px 8px 7px',marginBottom:'6px'}});
+    const row=div({id:wn===EDIT_WEEK?'cal-focus':'cal-w'+wn,'data-wn':String(wn),style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderLeft:'4px solid '+col,borderRadius:'10px',padding:'6px 8px 7px',marginBottom:'6px'}});
     const top=div({style:{display:'flex',alignItems:'center',gap:'6px',marginBottom:'5px'}});
     top.appendChild(span({style:{fontSize:'10px',color:'var(--text)',fontWeight:'700',minWidth:'24px'}},'W'+wn));
     top.appendChild(span({style:{fontSize:'9.5px',color:'var(--text-mute)',whiteSpace:'nowrap'}},fmtDate(wd.mon)+' - '+fmtDate(wd.sun)));
@@ -4409,7 +4461,7 @@ function renderPlan(){
   const moreBtn=(label,onclick)=>btn({style:{width:'100%',padding:'9px',margin:'0 0 8px',borderRadius:'8px',background:'var(--bg-input)',border:'1px dashed var(--border-btn)',color:'var(--text-dim)',fontSize:'10px',letterSpacing:'0.06em'},onclick},label);
   const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-  const hdr=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',margin:'4px 2px 8px'}});
+  const hdr=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',margin:'0 0 8px',padding:'6px 2px',position:'sticky',top:'0',zIndex:'5',background:'var(--bg)'}});
   hdr.appendChild(span({style:{fontSize:'10px',letterSpacing:'0.14em',color:'var(--text-mute)'}},'CALENDAR'));
   const hgrp=div({style:{display:'flex',gap:'6px',alignItems:'center'}});
   (function(){ const tg=div({style:{display:'flex',border:'1px solid var(--border-btn)',borderRadius:'6px',overflow:'hidden'}});
@@ -4425,6 +4477,7 @@ function renderPlan(){
   if(PLAN_VIEW==='weeks'){
     wrap.appendChild(buildWeeksView());
     if(CAL_SCROLL){ CAL_SCROLL=false; setTimeout(()=>{ try{ const f=document.getElementById('cal-focus'); if(f&&f.scrollIntoView) f.scrollIntoView({block:'start'}); }catch(e){} },30); }
+    doAnchorScroll();
     return wrap;
   }
   const dow=div({style:{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:'3px',paddingLeft:'5px',marginBottom:'4px'}});
@@ -4441,7 +4494,7 @@ function renderPlan(){
     const target=TARGETS[wIdx];
     const known=typeKnown(target,wIdx);
     const col=known?(WTC[target.type]||'#555'):'var(--border-btn)';
-    const row=div({id:wn===EDIT_WEEK?'cal-focus':'cal-w'+wn,style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderLeft:'4px solid '+col,borderRadius:'10px',padding:'6px',marginBottom:'8px'}});
+    const row=div({id:wn===EDIT_WEEK?'cal-focus':'cal-w'+wn,'data-wn':String(wn),style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderLeft:'4px solid '+col,borderRadius:'10px',padding:'6px',marginBottom:'8px'}});
     const wd=weekDates(wIdx);
     const top=div({style:{display:'flex',gap:'8px',alignItems:'center',marginBottom:'5px'}});
     top.appendChild(span({style:{fontSize:'9px',color:col,letterSpacing:'0.1em'}},known?target.type:(weekHasSessions(wIdx)?'NO TYPE':'NOT PLANNED')));
@@ -4543,6 +4596,7 @@ function renderPlan(){
     CAL_SCROLL=false;
     setTimeout(()=>{ try{ const f=document.getElementById('cal-focus'); if(f&&f.scrollIntoView) f.scrollIntoView({block:'start'}); }catch(e){} },30);
   }
+  doAnchorScroll();
   return wrap;
 }
 
