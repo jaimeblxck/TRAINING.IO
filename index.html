@@ -2948,7 +2948,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r54';
+const APP_BUILD='29 Nov r55';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -3279,7 +3279,7 @@ function normSession(raw,warn,ctx){
   }
   return {type:t.type,label:String(raw.label||raw.name||raw.title||raw.notes||raw.note||'').slice(0,60),
     detail:String(raw.detail||raw.description||'').slice(0,300),km:km,vert:vert,hrs:hrs,
-    done:(raw.done===true||raw.done==='true'||raw.done==='yes'||raw.status==='done'),sid:String(raw.strava||raw.stravaId||raw.sid||'')};
+    done:(raw.done===true||/^(true|yes|y|x|1|done|completed)$/i.test(String(raw.done==null?'':raw.done).trim())||raw.status==='done'),sid:String(raw.strava||raw.stravaId||raw.sid||'')};
 }
 function extractJsonText(txt){
   let m=txt.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -3312,11 +3312,12 @@ function parseCsvLoose(txt){
   const col=names=>{ for(const n of names){ const i=hdr.indexOf(n); if(i>=0) return i; } return -1; };
   const ci={date:col(['date','day']),type:col(['type','session','sessiontype','activity','workout']),km:col(['km','distance','dist','kms']),
     vert:col(['vert','elev','elevation','gain','ascent']),time:col(['time','duration','hrs','hours','mins','minutes']),pace:col(['pace']),
-    label:col(['label','name','title','notes','note','description']),wtype:col(['weektype','week','phase'])};
+    label:col(['label','name','title','notes','note','description']),wtype:col(['weektype','week','phase']),
+    done:col(['done','completed','status']),strava:col(['strava','stravaid','sid']),wnote:col(['weeknote'])};
   const rows=[];
   for(let i=1;i<lines.length;i++){
     const c=split(lines[i]); const g=k=>ci[k]>=0?c[ci[k]]:undefined;
-    rows.push({date:g('date'),type:g('type'),km:g('km'),vert:g('vert'),time:g('time'),pace:g('pace'),label:g('label'),weektype:g('wtype'),
+    rows.push({date:g('date'),type:g('type'),km:g('km'),vert:g('vert'),time:g('time'),pace:g('pace'),label:g('label'),weektype:g('wtype'),done:g('done'),strava:g('strava'),weeknote:g('wnote'),
       _hrsUnit:(ci.time>=0&&(hdr[ci.time]==='hrs'||hdr[ci.time]==='hours'))?'hrs':'min'});
   }
   return rows;
@@ -3353,8 +3354,8 @@ function parsePlanText(txt){
       if(!days[ds]) days[ds]={date:ds,sessions:[],listed:true};
       const s=normSession(Object.assign({},r,r._hrsUnit==='hrs'&&r.time!=null?{hrs:r.time,time:undefined}:{}),warn,ds);
       if(s) days[ds].sessions.push(s);
-      const wt=normWeekType(r.weektype);
-      if(wt) weeks.push({start:localDateStr(mondayOfStr(ds)),type:wt,note:''});
+      const wt=normWeekType(r.weektype), wn=r.weeknote?String(r.weeknote).slice(0,300):'';
+      if(wt||wn) weeks.push({start:localDateStr(mondayOfStr(ds)),type:wt,note:wn});
     });
   }
   const list=Object.keys(days).sort().map(k=>days[k]);
@@ -3554,6 +3555,40 @@ function showCoachCopy(opts){
     if(opts.copied){ status.style.color='#00c875'; status.textContent='Review saved and copied. Paste it into the chat.'; }
   });
 }
+function csvCell(v){ v=String(v==null?'':v).replace(/[\r\n]+/g,' ').replace(/"/g,"'"); return /[,;]/.test(v)?'"'+v+'"':v; }
+function hmCsv(h,secs){ if(!(h>0)) return ''; const t=secs?Math.round(h*3600):Math.round(h*60)*60, hh=Math.floor(t/3600), mm=Math.floor((t%3600)/60), ss=t%60;
+  return hh+':'+String(mm).padStart(2,'0')+(secs?':'+String(ss).padStart(2,'0'):''); }
+function planToCsv(){
+  const L=[['Week start','Week type','Week note','Date','Day','Session type','Label','Km','Vert','Time','Done','Strava'].join(',')];
+  const DN=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  getPlan().forEach((wk,w)=>{
+    const t=TARGETS[w], wtype=typeKnown(t,w)?t.type:'', wnote=(t&&t.note)||'', ws=localDateStr(weekDates(w).mon);
+    for(let d=0;d<7;d++){
+      const ds=slotDate(w,DN[d]), acts=getDayActivities(w,d).filter(a=>a.type!=='rest');
+      const head=[ws,wtype,csvCell(wnote)];
+      if(!acts.length){ L.push(head.concat([ds,DN[d],'','','','','','','']).join(',')); continue; }
+      acts.forEach(a=>{ const e=actEffective(a), done=!!a.completed;
+        L.push(head.concat([ds,DN[d],a.type||'easy',csvCell(a.label||''),e.km>0?Math.round(e.km*100)/100:'',e.vert>0?Math.round(e.vert):'',hmCsv(e.hrs,done),done?'yes':'',a.sid||'']).join(',')); });
+    }
+  });
+  return '\ufeff'+L.join('\r\n')+'\r\n';
+}
+function exportPlanCsv(){ download(planToCsv(),'training-os-plan.csv','text/csv;charset=utf-8'); }
+function importPlanCsvFile(onMsg){
+  const f=el('input',{type:'file',accept:'.csv,.tsv,.txt,text/csv,text/plain'}); f.style.display='none';
+  f.addEventListener('change',()=>{ const file=f.files[0]; if(!file) return; const r=new FileReader();
+    r.onload=ev=>{ const parsed=parsePlanText(String(ev.target.result||'').replace(/^\ufeff/,''));
+      if(parsed.error){ if(onMsg) onMsg(parsed.error); return; } if(onMsg) onMsg(''); showImportReview(parsed); };
+    r.readAsText(file); });
+  document.body.appendChild(f); f.click(); setTimeout(()=>{ try{ f.remove(); }catch(e){} },60000);
+}
+function buildSheetsRow(){
+  const w=div({}); const msg=div({style:{fontSize:'10px',color:'#ff6b6b',marginTop:'6px',minHeight:'0'}},'');
+  const row=div({style:{display:'flex',gap:'8px'}});
+  row.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:exportPlanCsv},'Export to Sheets (CSV)'));
+  row.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:()=>importPlanCsvFile(t=>{ msg.textContent=t; })},'Import CSV'));
+  w.appendChild(row); w.appendChild(msg); return w;
+}
 function showPastePlan(){
   coachSheet('Paste plan',(sheet,close)=>{
     sheet.appendChild(div({style:{fontSize:'10px',color:'var(--text-dim)',marginBottom:'8px',lineHeight:'1.5'}},'Paste the plan from the chat (the JSON block, or a CSV with a date column). You will see every change before anything is saved.'));
@@ -3652,6 +3687,7 @@ function buildCoachCard(){
   row.appendChild(btn({class:'btn',style:{flex:'1'},onclick:()=>showCoachCopy()},'Copy for coach'));
   row.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:()=>showPastePlan()},'Paste plan'));
   card.appendChild(row);
+  const shRow=buildSheetsRow(); shRow.style.marginTop='8px'; card.appendChild(shRow);
   card.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'8px'}},'App build '+APP_BUILD));
   const u=lsGet(UNDO_KEY);
   if(u){
@@ -6007,6 +6043,8 @@ function renderSettings(){
   const bkCard=card([],{marginBottom:'16px',display:'flex',flexDirection:'column',gap:'10px'});
   bkCard.appendChild(div({class:'section-title'},'Data Backup'));
   bkCard.appendChild(btn({class:'btn',onclick:exportAll},'Export all data (JSON backup)'));
+  bkCard.appendChild(div({style:{fontSize:'10px',color:'var(--text-mute)',lineHeight:'1.5'}},'Plan as a spreadsheet: export a CSV, open it in Google Sheets (File, Import), edit, then download as CSV and import it back. You review every change before it is saved.'));
+  bkCard.appendChild(buildSheetsRow());
 
   const importInfo=div({style:{fontSize:'11px',color:'#555'}});
   const fileI=inp({type:'file',accept:'.json',style:{display:'none'}});
