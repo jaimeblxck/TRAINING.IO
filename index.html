@@ -143,7 +143,7 @@ const COUNT_TOGGLE_GROUPS = [
   {id:'other', label:'OTHER',    color:'#636e72', types:['other']},
 ];
 const DEFAULT_COUNT_TYPES = ['intervals','easy','long','race','strength'];
-const WEEK_TYPES = ['BUILD','PEAK','SHARPEN','TAPER','RACE','DELOAD','RECOVERY'];
+const WEEK_TYPES = ['BUILD','PEAK','SHARPEN','TAPER','RACE','RECOVERY'];
 
 const DEF_CFG = {
   hrvLow:45, hrvHigh:70, rhrLow:45, rhrHigh:50,
@@ -197,6 +197,8 @@ migrateLogEntries();
 migrateAnchor();
 let EDITS = S.get(SK.edits, {});
 let TARGETS = S.get(SK.targets, null) || buildTargets();
+function migrateDeload(){ let ch=false; (TARGETS||[]).forEach(t=>{ if(t&&t.type==='DELOAD'){ t.type='RECOVERY'; ch=true; } }); if(ch) S.set(SK.targets,TARGETS); }
+migrateDeload();
 let RUNS = S.get(SK.runs, {});
 let ACTIVE_TAB = 'today';
 let EXPANDED_DAY = null;
@@ -996,7 +998,7 @@ function planToCSV(){
     '# ACTIVITY TYPES (use exactly as shown in the "type" column):',
     ...Object.entries(TYPE_KEY).map(([k,v])=>'#   '+k.padEnd(12)+' = '+v),
     '#',
-    '# WEEK TYPES: RECOVERY | BUILD | SHARPEN | DELOAD | RACE',
+    '# WEEK TYPES: RECOVERY | BUILD | SHARPEN | RACE',
     '#',
   ];
 
@@ -1179,7 +1181,7 @@ function importAll(json){
     if(b.CFG){CFG=b.CFG;S.set(SK.cfg,CFG);}
     if(b.LOG){LOG=b.LOG;S.set(SK.log,LOG);}
     if(b.EDITS){EDITS=b.EDITS;S.set(SK.edits,EDITS);}
-    if(b.TARGETS){TARGETS=b.TARGETS;S.set(SK.targets,TARGETS);}
+    if(b.TARGETS){TARGETS=b.TARGETS;migrateDeload();S.set(SK.targets,TARGETS);}
     if(b.RUNS){RUNS=b.RUNS;S.set(SK.runs,RUNS);}
     if(b.DEBRIEFS){setDebriefs(b.DEBRIEFS);}
     return 'Data restored. Reloading...';
@@ -2386,7 +2388,7 @@ function showWeekBuilder(wIdx){
       box.appendChild(div({style:{fontSize:'8.5px',letterSpacing:'0.12em',color:'var(--text-mute)',marginBottom:'6px'}},'SCALE'));
       box.appendChild(info);
       const pre=div({style:{display:'flex',gap:'5px',marginBottom:'8px'}});
-      [['DELOAD -30%',-30],['SAME',0],['BUILD +7%',7]].forEach(([l,v])=>{
+      [['RECOVERY -30%',-30],['SAME',0],['BUILD +7%',7]].forEach(([l,v])=>{
         pre.appendChild(btn({style:{flex:'1',padding:'7px 2px',fontSize:'9px',borderRadius:'6px',background:'var(--bg-btn)',border:'1px solid var(--border-btn)',color:'var(--text-dim)'},
           onclick:()=>{ form.pct=v; form.targetKm=''; slider.value=String(v); tk.value=''; upd(); drawDays(); updateTotals(); }},l));
       });
@@ -2981,7 +2983,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r60';
+const APP_BUILD='29 Nov r63';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -3232,7 +3234,7 @@ function buildCoachPack(want){
   L.push('WEEKLY CHECK: also include last week as completed sessions straight from Strava so the app can correct anything I logged wrongly: add "done":true and "strava":"<activity id>" to each session with the exact Strava distance (km), climb (vert) and moving time ("h:mm:ss"). Match by day, distance and time. Strava is the source of truth.');
   L.push('If I ask for a multi-week block, add one entry to weeks for each week (start = that Monday), list all 7 days of each week, and set each week type.');
   L.push('For weeks further out I may ask for a week-level macro plan only: give start, type, note and weekly targets "km", "vert" (metres) and "hrs" (decimal hours) and leave days out. The detail is filled in closer to the time.');
-  L.push('types: easy, intervals, long, race, strength, ride, walk, sauna, other. time as "h:mm". Give any two of km/time/pace (pace "m:ss" per km) and the app fills in the third. week type: BUILD, PEAK, SHARPEN, TAPER, RACE, DELOAD, RECOVERY.');
+  L.push('types: easy, intervals, long, race, strength, ride, walk, sauna, other. time as "h:mm". Give any two of km/time/pace (pace "m:ss" per km) and the app fills in the third. week type: BUILD, PEAK, SHARPEN, TAPER, RACE, RECOVERY.');
   L.push('```json');
   L.push('{"v":1,"weeks":[{"start":"YYYY-MM-DD(Monday)","type":"TAPER","note":"optional","days":[{"date":"YYYY-MM-DD","sessions":[{"type":"easy","label":"Easy run","km":8,"vert":100,"time":"0:50"},{"type":"strength","time":"0:40"}]},{"date":"YYYY-MM-DD","sessions":[]}]}]}');
   L.push('```');
@@ -3267,7 +3269,7 @@ function normWeekType(v){
   const s=String(v||'').trim().toUpperCase();
   if(!s) return null;
   if(WEEK_TYPES.indexOf(s)>=0) return s;
-  const map={'DELOAD':'DELOAD','RECOVER':'RECOVERY','REST':'RECOVERY','TAPERING':'TAPER','PEAKING':'PEAK','SHARPENING':'SHARPEN','BASE':'BUILD','BUILDING':'BUILD','RACE WEEK':'RACE'};
+  const map={'DELOAD':'RECOVERY','RECOVER':'RECOVERY','REST':'RECOVERY','TAPERING':'TAPER','PEAKING':'PEAK','SHARPENING':'SHARPEN','BASE':'BUILD','BUILDING':'BUILD','RACE WEEK':'RACE'};
   return map[s]||null;
 }
 function parseDateLoose(v){
@@ -4255,7 +4257,7 @@ let MACRO_SCROLL=null;
 const MACRO_LET={BUILD:'B',PEAK:'P',SHARPEN:'S',TAPER:'T',RACE:'X',DELOAD:'D',RECOVERY:'R'};
 function showMacroKey(){
   coachSheet('Week types',(sheet,close)=>{
-    const D={BUILD:'Progressive volume and climbing',PEAK:'Biggest, most race-specific weeks',SHARPEN:'Lower volume, intensity kept',TAPER:'Freshening up before a race',RACE:'Race week',DELOAD:'Planned absorb week',RECOVERY:'Easy week after a big effort'};
+    const D={BUILD:'Progressive volume and climbing',PEAK:'Biggest, most race-specific weeks',SHARPEN:'Lower volume, intensity kept',TAPER:'Freshening up before a race',RACE:'Race week',RECOVERY:'Planned absorb week or easy week after a big effort'};
     WEEK_TYPES.forEach(t=>{ const c=WTC[t]||'#888';
       sheet.appendChild(div({style:{display:'flex',alignItems:'center',gap:'10px',padding:'6px 0',borderBottom:'1px solid var(--border)'}},[
         span({style:{width:'22px',height:'22px',borderRadius:'5px',background:c,color:'#0a0a16',fontWeight:'700',fontSize:'12px',display:'flex',alignItems:'center',justifyContent:'center'}},MACRO_LET[t]),
@@ -6113,7 +6115,7 @@ function buildFormatGuide(){
   L.push('- List all 7 days of every week. A day with an empty sessions list is a rest day. A day can hold more than one session.');
   L.push('- Dates are YYYY-MM-DD.');
   L.push('- Session types: easy, intervals, long, race, strength, ride, walk, sauna, other.');
-  L.push('- Week types: BUILD, PEAK, SHARPEN, TAPER, RACE, DELOAD, RECOVERY.');
+  L.push('- Week types: BUILD, PEAK, SHARPEN, TAPER, RACE, RECOVERY.');
   L.push('- time is "h:mm" (for example "1:30"). km is kilometres and vert is metres of climbing, both plain numbers with no units.');
   L.push('- For runs give any two of km, time and pace ("m:ss" per km) and the app works out the third.');
   L.push('- Strength, ride, walk, sauna and other sessions only need time.');
@@ -6566,6 +6568,8 @@ function showOnboarding(){
 
       const resumeBtn=btn({class:'btn',style:{marginBottom:'12px'},onclick:()=>goto(1)},'Get started');
       body.appendChild(resumeBtn);
+      let inst=false; try{ inst=!!window.navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches); }catch(e){}
+      if(!inst) body.appendChild(div({style:{marginTop:'18px',padding:'10px 12px',borderRadius:'8px',border:'1px dashed var(--border-btn)',fontSize:'11px',color:'var(--text-dim)',lineHeight:'1.6',textAlign:'center'}},'For best viewing on iPhone, save to Home Screen from Safari (Share, then Add to Home Screen).'));
 
     } else if(step===1){
       // Restore or new
