@@ -163,22 +163,7 @@ function makeEmptyWeek(wNum){
 const BASE_PLAN=Array.from({length:12},(_,i)=>makeEmptyWeek(i+1));
 // Default targets -- match the 4-week sample plan structure.
 // These expand to totalWeeks() when block is longer than 4 weeks.
-const DEF_TARGETS = [
-  {week:1, type:'RECOVERY', km:70,  vert:2100, hrs:11},
-  {week:2, type:'BUILD',    km:95,  vert:3500, hrs:13.5},
-  {week:3, type:'SHARPEN',  km:80,  vert:2500, hrs:11.5},
-  {week:4, type:'RACE',     km:30,  vert:500,  hrs:4},
-  // Extended block defaults (weeks 5+)
-  {week:5, type:'BUILD',    km:97,  vert:4000, hrs:13},
-  {week:6, type:'BUILD',    km:102, vert:4500, hrs:14},
-  {week:7, type:'BUILD',    km:102, vert:5000, hrs:15},
-  {week:8, type:'PEAK',     km:107, vert:5500, hrs:16},
-  {week:9, type:'PEAK',     km:110, vert:5800, hrs:16},
-  {week:10,type:'SHARPEN',  km:95,  vert:5000, hrs:14},
-  {week:11,type:'TAPER',    km:70,  vert:3000, hrs:10},
-  {week:12,type:'TAPER',    km:45,  vert:1500, hrs:6},
-  {week:13,type:'RACE',     km:30,  vert:500,  hrs:4},
-];
+const DEF_TARGETS = [];
 
 // ============================================================
 // STORAGE
@@ -1171,7 +1156,7 @@ function download(content,filename,mime){
   a.download=filename; a.click();
 }
 function exportAll(){
-  const bundle={version:2,exportedAt:new Date().toISOString(),CFG,LOG,EDITS,TARGETS,RUNS,DEBRIEFS:getDebriefs()};
+  const bundle={version:2,exportedAt:new Date().toISOString(),CFG,LOG,EDITS,TARGETS,RUNS,DEBRIEFS:getDebriefs(),HIST};
   download(JSON.stringify(bundle,null,2),'training-os-backup.json','application/json');
 }
 function importAll(json){
@@ -1179,6 +1164,8 @@ function importAll(json){
     const b=JSON.parse(json);
     if(!b.version) throw new Error('Invalid file');
     if(b.CFG){CFG=b.CFG;S.set(SK.cfg,CFG);}
+    if(b.CFG_PATCH){CFG=Object.assign({},CFG,b.CFG_PATCH);S.set(SK.cfg,CFG);}
+    if(b.HIST){setHist(b.HIST);}
     if(b.LOG){LOG=b.LOG;S.set(SK.log,LOG);}
     if(b.EDITS){EDITS=b.EDITS;S.set(SK.edits,EDITS);}
     if(b.TARGETS){TARGETS=b.TARGETS;migrateDeload();S.set(SK.targets,TARGETS);}
@@ -2983,7 +2970,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r63';
+const APP_BUILD='29 Nov r64';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -3883,16 +3870,15 @@ function buildSeasonChart(height){
 
 // ---- yearly totals (replace "since the block began") ----
 // Baseline = what happened before the app's log starts (from Strava), editable in Settings.
-// One-off seed for the original install only (Strava totals before its log began).
-const YTD_SEED={year:2026,until:'2026-09-21',sessions:274,km:3338,vert:111859,hrs:419};
 function ytdBase(){
   const b=CFG.ytdBase; if(b&&typeof b==='object') return b;
-  if(CFG.anchorStr==='2026-09-21') return YTD_SEED;
   return {year:new Date().getFullYear(),until:'',sessions:0,km:0,vert:0,hrs:0};
 }
-function yearTotals(year){
-  const b=ytdBase(); const useBase=(+b.year===+year);
-  const ct=CFG.countTypes||DEFAULT_COUNT_TYPES; const o={sessions:0,km:0,vert:0,hrs:0,base:useBase,until:b.until};
+function runTypes(){ const ct=CFG.countTypes||DEFAULT_COUNT_TYPES; return CFG.splitRide?ct.filter(t=>t!=='ride'):ct; }
+function ytdBaseRide(){ const b=CFG.ytdBaseRide; return (b&&typeof b==='object')?b:{year:new Date().getFullYear(),until:'',sessions:0,km:0,vert:0,hrs:0}; }
+function yearTotals(year,types){
+  const isRide=!!types; const b=isRide?ytdBaseRide():ytdBase(); const useBase=(+b.year===+year);
+  const ct=types||runTypes(); const o={sessions:0,km:0,vert:0,hrs:0,base:useBase,until:b.until};
   if(useBase){ o.sessions=+b.sessions||0; o.km=+b.km||0; o.vert=+b.vert||0; o.hrs=+b.hrs||0; }
   getPlan().forEach((wk,wi)=>{ wk.days.forEach((d,di)=>{
     const ds=slotDate(wi,d.day); if(String(ds).slice(0,4)!==String(year)) return;
@@ -3905,14 +3891,15 @@ function yearTotals(year){
   return o;
 }
 // ---- rolling totals (Season tab) ----
-// HIST: daily Strava runs before the app's log began (21 Sep 2026): [km, vert m, hours]. Hours carry an allowance
-// for strength/other sessions so they line up with the YTD seed. Only used for the original install.
-const HIST={'2025-11-25':[22.02,562,2.52],'2025-11-27':[21.12,442,2.27],'2025-11-30':[21.50,413,2.31],'2025-12-02':[22.50,537,2.48],'2025-12-04':[8.36,206,0.93],'2025-12-06':[5.42,71,0.50],'2025-12-07':[20.95,403,1.91],'2025-12-09':[16.58,536,2.06],'2025-12-13':[16.13,285,1.73],'2025-12-14':[15.02,335,1.45],'2025-12-16':[10.55,127,1.05],'2025-12-18':[16.12,282,1.67],'2025-12-20':[15.01,263,1.48],'2025-12-21':[21.22,412,2.72],'2025-12-22':[11.58,125,1.22],'2025-12-23':[14.41,648,2.14],'2025-12-24':[17.59,284,1.82],'2025-12-25':[14.18,268,1.40],'2025-12-26':[6.03,73,0.64],'2025-12-27':[15.01,357,1.67],'2025-12-28':[22.51,644,2.56],'2025-12-30':[12.07,55,1.24],'2025-12-31':[23.51,563,2.72],'2026-01-01':[21.11,434,2.35],'2026-01-02':[7.50,83,0.80],'2026-01-03':[15.02,270,1.59],'2026-01-04':[25.31,699,2.66],'2026-01-06':[10.01,1112,2.66],'2026-01-07':[8.13,82,0.93],'2026-01-08':[16.11,264,1.76],'2026-01-09':[4.16,47,0.40],'2026-01-10':[9.02,193,1.08],'2026-01-11':[19.66,728,2.49],'2026-01-12':[13.51,289,1.61],'2026-01-13':[11.84,529,1.86],'2026-01-14':[8.00,0,0.91],'2026-01-21':[3.16,46,0.29],'2026-01-22':[14.58,251,1.59],'2026-01-23':[6.51,95,0.68],'2026-01-25':[22.62,825,2.90],'2026-01-26':[17.21,714,2.29],'2026-01-27':[12.01,196,1.28],'2026-01-29':[21.44,430,2.51],'2026-01-30':[10.33,101,1.13],'2026-01-31':[5.01,60,0.51],'2026-02-01':[34.51,658,3.95],'2026-02-03':[13.01,458,1.77],'2026-02-05':[17.46,312,1.85],'2026-02-06':[13.01,160,1.56],'2026-02-07':[11.26,25,1.21],'2026-02-08':[17.54,700,1.96],'2026-02-10':[15.50,283,1.83],'2026-02-12':[21.13,388,2.20],'2026-02-13':[15.02,70,1.63],'2026-02-14':[24.06,1099,3.07],'2026-02-15':[35.94,1694,4.74],'2026-02-16':[2.21,13,0.24],'2026-02-17':[17.39,384,2.08],'2026-02-19':[21.12,388,2.27],'2026-02-22':[1.83,28,0.40],'2026-02-24':[10.51,116,1.09],'2026-02-26':[20.01,382,2.17],'2026-02-27':[12.42,161,1.43],'2026-02-28':[24.26,1122,3.16],'2026-03-01':[33.01,945,3.93],'2026-03-03':[12.28,211,1.49],'2026-03-05':[14.67,339,1.67],'2026-03-06':[21.12,386,2.28],'2026-03-07':[19.17,820,2.68],'2026-03-08':[15.01,260,1.70],'2026-03-10':[11.06,161,1.37],'2026-03-12':[13.01,193,1.39],'2026-03-13':[5.01,101,0.51],'2026-03-14':[45.42,1705,4.79],'2026-03-15':[10.52,123,1.07],'2026-03-17':[14.01,76,1.53],'2026-03-19':[14.59,227,1.60],'2026-03-20':[21.11,394,2.42],'2026-03-21':[15.40,0,1.16],'2026-03-22':[24.01,1111,3.06],'2026-03-23':[3.23,35,0.38],'2026-03-24':[13.11,160,1.42],'2026-03-26':[11.69,527,1.58],'2026-03-27':[21.12,490,2.33],'2026-03-28':[24.35,1111,2.96],'2026-03-29':[31.01,1001,3.98],'2026-03-31':[14.02,44,1.24],'2026-04-02':[17.67,310,1.87],'2026-04-03':[50.02,2213,8.73],'2026-04-04':[5.35,59,0.57],'2026-04-05':[25.36,1272,3.44],'2026-04-06':[21.08,681,2.89],'2026-04-07':[17.54,53,1.55],'2026-04-08':[13.03,170,1.43],'2026-04-09':[17.74,319,1.84],'2026-04-11':[6.01,35,0.62],'2026-04-12':[21.93,502,2.31],'2026-04-13':[5.01,58,0.51],'2026-04-14':[15.10,46,1.33],'2026-04-16':[12.10,615,1.77],'2026-04-17':[21.43,417,2.49],'2026-04-18':[24.02,1109,2.99],'2026-04-19':[34.02,1537,4.41],'2026-04-21':[13.06,156,1.61],'2026-04-23':[17.57,295,1.85],'2026-04-24':[21.45,427,2.52],'2026-04-25':[17.02,832,3.12],'2026-04-26':[46.83,2501,7.10],'2026-04-28':[4.36,54,0.50],'2026-04-30':[22.84,363,2.34],'2026-05-01':[21.43,432,2.57],'2026-05-02':[24.31,1118,2.96],'2026-05-03':[32.27,1176,4.96],'2026-05-05':[13.01,45,1.19],'2026-05-07':[17.51,310,1.85],'2026-05-08':[20.02,366,2.45],'2026-05-09':[10.29,545,1.52],'2026-05-12':[7.90,74,0.90],'2026-05-13':[10.51,111,1.03],'2026-05-15':[3.40,47,0.32],'2026-05-16':[101.63,4158,13.14],'2026-05-21':[2.71,31,0.27],'2026-05-23':[10.54,119,1.06],'2026-05-24':[13.16,232,1.43],'2026-05-27':[2.00,300,0.48],'2026-05-28':[17.61,304,2.06],'2026-05-29':[10.20,298,1.05],'2026-05-30':[16.52,699,1.89],'2026-05-31':[20.50,1268,3.89],'2026-06-02':[13.02,49,1.14],'2026-06-03':[3.00,450,0.60],'2026-06-04':[12.25,523,1.39],'2026-06-05':[20.02,381,2.24],'2026-06-06':[36.76,2194,5.90],'2026-06-09':[13.01,45,1.11],'2026-06-10':[3.50,525,0.70],'2026-06-11':[13.61,604,1.57],'2026-06-12':[20.02,373,2.25],'2026-06-13':[20.70,465,2.23],'2026-06-14':[21.43,1391,3.55],'2026-06-16':[15.91,45,1.31],'2026-06-17':[3.50,525,0.70],'2026-06-18':[14.02,615,1.70],'2026-06-19':[18.52,339,2.10],'2026-06-20':[19.32,466,2.24],'2026-06-21':[25.70,285,1.96],'2026-06-23':[15.16,47,1.37],'2026-06-24':[3.50,525,0.70],'2026-06-25':[15.81,726,1.82],'2026-06-26':[20.01,374,2.31],'2026-06-27':[24.15,1094,3.17],'2026-06-28':[21.49,1357,3.91],'2026-06-30':[15.73,45,1.31],'2026-07-01':[3.80,570,0.70],'2026-07-02':[24.15,1127,2.76],'2026-07-03':[43.62,2862,8.74],'2026-07-04':[6.02,59,0.65],'2026-07-05':[10.22,385,1.24],'2026-07-07':[13.56,602,1.55],'2026-07-08':[14.62,44,1.20],'2026-07-09':[13.61,602,1.57],'2026-07-10':[24.28,1104,2.74],'2026-07-11':[10.96,356,1.28],'2026-07-12':[34.90,2084,5.35],'2026-07-14':[11.25,475,1.33],'2026-07-15':[15.36,41,1.20],'2026-07-16':[13.63,597,1.58],'2026-07-17':[24.28,1113,3.08],'2026-07-18':[42.22,2859,6.75],'2026-07-19':[8.28,35,0.93],'2026-07-21':[11.25,481,1.35],'2026-07-22':[15.33,48,1.20],'2026-07-23':[13.59,605,1.60],'2026-07-24':[24.29,1118,2.80],'2026-07-25':[21.17,1374,3.51],'2026-07-26':[42.38,2542,5.80],'2026-07-28':[11.23,482,1.27],'2026-07-29':[15.45,53,1.20],'2026-07-31':[30.61,1216,3.42],'2026-08-01':[13.29,234,1.44],'2026-08-02':[31.02,1983,4.78],'2026-08-04':[4.16,49,0.40],'2026-08-05':[13.02,41,1.05],'2026-08-06':[13.58,603,1.62],'2026-08-08':[24.47,1103,3.06],'2026-08-09':[51.09,3119,7.27],'2026-08-12':[12.79,47,1.01],'2026-08-13':[16.08,584,1.69],'2026-08-14':[10.14,665,1.86],'2026-08-15':[17.52,307,1.94],'2026-08-16':[20.02,877,2.28],'2026-08-18':[13.21,42,1.01],'2026-08-20':[10.13,659,1.91],'2026-08-21':[10.02,374,1.04],'2026-08-22':[13.25,236,1.41],'2026-08-24':[7.02,54,0.73],'2026-08-25':[10.77,23,0.95],'2026-08-26':[5.03,316,0.81],'2026-08-27':[9.44,95,1.01],'2026-08-28':[174.91,10227,31.31],'2026-09-05':[8.60,43,0.88],'2026-09-06':[10.48,256,1.18],'2026-09-08':[12.01,43,1.29],'2026-09-09':[21.12,103,2.28],'2026-09-10':[6.91,46,0.70],'2026-09-11':[15.01,68,1.54],'2026-09-12':[15.47,74,1.45],'2026-09-13':[7.52,27,0.75],'2026-09-14':[10.02,135,0.99],'2026-09-19':[8.52,124,0.78],'2026-09-20':[26.42,1059,4.16]};
-function histOn(){ return CFG.anchorStr==='2026-09-21'; }
+// HIST: optional daily history before the app's log began: {'YYYY-MM-DD':[km,vert m,hours]}. Held in browser storage and in the backup file, never in the code.
+const HIST_KEY='utmb_hist_v1';
+let HIST=(function(){ try{ return JSON.parse(localStorage.getItem(HIST_KEY)||'{}')||{}; }catch(e){ return {}; } })();
+function setHist(h){ HIST=h||{}; try{ localStorage.setItem(HIST_KEY,JSON.stringify(HIST)); }catch(e){} }
+function histOn(){ return Object.keys(HIST).length>0; }
 function dAdd(str,n){ const d=new Date(str+'T12:00:00'); d.setDate(d.getDate()+n); return localDateStr(d); }
 function dAddMonths(str,m){ const d=new Date(str+'T12:00:00'); d.setMonth(d.getMonth()+m); return localDateStr(d); }
-function rangeTotals(from,to){
-  const o={km:0,vert:0,hrs:0}, ct=CFG.countTypes||DEFAULT_COUNT_TYPES, on=histOn(), anc=CFG.anchorStr;
+function rangeTotals(from,to,types){
+  const o={km:0,vert:0,hrs:0}, ct=types||runTypes(), on=!types&&histOn(), anc=CFG.anchorStr;
   if(on){ for(const k in HIST){ if(k>=from&&k<=to&&k<anc){ o.km+=HIST[k][0]; o.vert+=HIST[k][1]; o.hrs+=HIST[k][2]; } } }
   getPlan().forEach((wk,wi)=>{ wk.days.forEach((d,di)=>{
     const ds=slotDate(wi,d.day); if(ds<from||ds>to) return; if(on&&ds<anc) return;
@@ -3924,12 +3911,12 @@ function rangeTotals(from,to){
   return o;
 }
 function fmtHrs(h){ return (h<10?(Math.round(h*10)/10).toFixed(1):String(Math.round(h)))+'h'; }
-function buildRollingTotals(){
+function buildRollingTotals(types,title){
   const td=today(), yr=+td.slice(0,4);
   const rows=[['Last 7 days',dAdd(td,-6)],['Last 4 weeks',dAdd(td,-27)],['Last 3 months',dAdd(dAddMonths(td,-3),1)],['Last 6 months',dAdd(dAddMonths(td,-6),1)]];
-  const data=rows.map(r=>[r[0],rangeTotals(r[1],td)]);
-  const yt=yearTotals(yr); data.push(['Year to date',{km:yt.km,vert:yt.vert,hrs:yt.hrs}]);
-  data.push(['Rolling 1 year',rangeTotals(dAdd(dAddMonths(td,-12),1),td)]);
+  const data=rows.map(r=>[r[0],rangeTotals(r[1],td,types)]);
+  const yt=yearTotals(yr,types); data.push(['Year to date',{km:yt.km,vert:yt.vert,hrs:yt.hrs}]);
+  data.push(['Rolling 1 year',rangeTotals(dAdd(dAddMonths(td,-12),1),td,types)]);
   const g=div({style:{display:'grid',gridTemplateColumns:'1.5fr 1fr 1fr 0.8fr',columnGap:'6px',alignItems:'baseline'}});
   const hd=(t,right)=>div({style:{fontSize:'8px',letterSpacing:'0.12em',color:'var(--text-mute)',textAlign:right?'right':'left',paddingBottom:'5px',borderBottom:'1px solid var(--border)'}},t);
   g.appendChild(hd('PERIOD')); g.appendChild(hd('KM',1)); g.appendChild(hd('VERT M',1)); g.appendChild(hd('TIME',1));
@@ -3940,8 +3927,8 @@ function buildRollingTotals(){
     g.appendChild(div({style:Object.assign({fontSize:'12px',textAlign:'right',fontVariantNumeric:'tabular-nums',color:'var(--text)'},pad)},Math.round(r[1].vert).toLocaleString('en-AU')));
     g.appendChild(div({style:Object.assign({fontSize:'12px',textAlign:'right',fontVariantNumeric:'tabular-nums',color:'var(--text)'},pad)},fmtHrs(r[1].hrs)));
   });
-  const w=div({}); w.appendChild(g);
-  if(histOn()) w.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'6px',lineHeight:'1.4'}},'Before 21 Sep these come from Strava runs, with hours including an allowance for strength. Year to date matches the totals strip above.'));
+  const w=div({}); if(title) w.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.14em',color:'var(--text-mute)',margin:'12px 0 6px'}},title)); w.appendChild(g);
+  if(!types&&histOn()) w.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'6px',lineHeight:'1.4'}},'Before '+fmtDate(new Date(CFG.anchorStr+'T12:00:00'))+' these come from your imported history. Year to date matches the totals strip above.'));
   return w;
 }
 function buildBlockProgress(slim){
@@ -4413,6 +4400,7 @@ function renderSeason(){
     tc.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.14em',color:'var(--text-mute)',marginBottom:'8px'}},'TOTALS'));
     const line=(a,b)=>div({style:{display:'flex',justifyContent:'space-between',fontSize:'11px',padding:'4px 0'}},[span({style:{color:'var(--text-dim)'}},a),span({},b)]);
     tc.appendChild(buildRollingTotals());
+    if(CFG.splitRide) tc.appendChild(buildRollingTotals(['ride'],'BIKE'));
     if(nextA){
       tc.appendChild(div({style:{height:'1px',background:'var(--border)',margin:'10px 0 6px'}}));
       tc.appendChild(line('Still to run before '+nextA.name.split(' ')[0],Math.round(pk)+'km \u00b7 '+calN(pv)+'m \u00b7 '+calHm(ph)));
@@ -6279,6 +6267,9 @@ function renderSettings(){
   }
   renderToggleBtns();
   totalsCard.appendChild(toggleGrid);
+  const splitBtn=btn({style:{padding:'8px 12px',borderRadius:'5px',fontSize:'10px',textAlign:'left'},onclick:()=>{ CFG.splitRide=!CFG.splitRide; S.set(SK.cfg,CFG); splitBtn.style.opacity='0.6'; render(); }},'');
+  const paintSplit=()=>{ splitBtn.textContent=(CFG.splitRide?'ON':'OFF')+'  -  Show bike totals separately from run totals'; splitBtn.style.background=CFG.splitRide?'#06b6d425':'var(--bg-input)'; splitBtn.style.border='1px solid '+(CFG.splitRide?'#06b6d4':'var(--border-btn)'); splitBtn.style.color=CFG.splitRide?'#06b6d4':'var(--text-mute)'; };
+  paintSplit(); totalsCard.appendChild(splitBtn);
   cards.totals=totalsCard;
 
   // Year baseline (totals before the app's log starts)
@@ -6294,6 +6285,13 @@ function renderSettings(){
   ybCard.appendChild(ybGrid);
   const ybBtn=btn({class:'btn',onclick:()=>{ CFG.ytdBase=yb; S.set(SK.cfg,CFG); ybBtn.textContent='SAVED'; setTimeout(()=>render(),700); }},'Save baseline');
   ybCard.appendChild(ybBtn);
+  if(CFG.splitRide){
+    ybCard.appendChild(div({style:{fontSize:'10px',color:'var(--text-dim)',marginTop:'6px'}},'Bike baseline (same year and log start date)'));
+    const rb=Object.assign({},ytdBaseRide()); const rg=div({class:'grid2'});
+    [['Sessions','sessions'],['Distance (km)','km'],['Vert (m)','vert'],['Time (hrs)','hrs']].forEach(([l,k])=>{ const i=inp({class:'inp',type:'number',value:rb[k]}); i.addEventListener('input',()=>{ rb[k]=parseFloat(i.value)||0; }); rg.appendChild(div({},[lbl(l),i])); });
+    ybCard.appendChild(rg);
+    ybCard.appendChild(btn({class:'btn',onclick:()=>{ rb.year=yb.year; rb.until=yb.until||''; CFG.ytdBaseRide=rb; S.set(SK.cfg,CFG); render(); }},'Save bike baseline'));
+  }
   cards.yb=ybCard;
 
   // Plan with Claude (replaces CSV plan import/export and TrainingPeaks iCal)
@@ -6342,193 +6340,6 @@ function renderSettings(){
 }
 
 // ============================================================
-// STRAVA BACKFILL (pre-loaded from Strava, May 9 - Jun 8 2026)
-// ============================================================
-function applyStravaBackfill(){
-  // Runs on fresh storage key -- previous buggy data is gone
-  const plan=getPlan();
-
-  const dateLookup={};
-  plan.forEach((wk,wIdx)=>{
-    wk.days.forEach((d,dIdx)=>{
-      const dateStr=slotDate(wIdx,d.day);
-      dateLookup[dateStr]={wIdx,dIdx};
-    });
-  });
-
-  // Strava activities mapped to run logs
-  // Format: [dateStr, label, km, vertM, hrs, perf, exec, note]
-  const activities=[
-    // Pre-UTA taper
-    ['2026-05-09','BMMG Shakeout / UTA11 course scope',10.3,545,1.3,3,3,'Course scope before UTA'],
-    ['2026-05-12','EZ45 - taper run',7.9,74,0.75,3,3,'4 sleeps to go. Easy.'],
-    ['2026-05-13','Poppin - carbon zing',10.5,111,0.85,3,4,'Legs feeling zingy in race shoes'],
-    ['2026-05-15','Shakeout 4x20sec',3.4,47,0.27,2,3,'Pre-race shakeout'],
-    // UTA100
-    ['2026-05-16','UTA100 2026 - Race',101.6,4158,10.9,5,5,'11:13:56 / 20th overall / 8th 20-34M. Lotta challenges presented and overcome. Very sore, very stoked.'],
-    // Recovery week
-    ['2026-05-18','Morning Weight Training - Upper',0,0,0.8,2,3,'Feels like upper body week. Very easy.'],
-    ['2026-05-21','Morning Weight Training - Legs',0,0,0.5,2,3,'Reverse taper engaged. Ridiculous DOMS.'],
-    ['2026-05-21','Vibe Check - return to running',2.7,31,0.23,2,3,'The vibe is good. Short and easy.'],
-    ['2026-05-23','Morning Weight Training',0,0,0.5,2,3,'Light session'],
-    ['2026-05-23','Return to Moo',10.5,119,0.9,3,3,'Time to get back to work. Legs feeling ok.'],
-    // Build begins
-    ['2026-05-24','Faulco Social + Upper Strength',13.2,232,1.2,3,4,'Great social run with the boys'],
-    ['2026-05-25','Morning Weight Training - Upper',0,0,1.1,3,3,'Upper session'],
-    ['2026-05-27','Morning Weight Training - Legs + Incline Treadmill',2,300,1.25,3,3,'Legs + 300m treadmill vert. We are so back.'],
-    ['2026-05-28','Morning Ridge',17.6,304,1.7,3,4,'Ridiculous DOMS from not training legs properly for 2-3 weeks. Great to be moving.'],
-    ['2026-05-29','Morning Oaks Recce',10.2,298,0.9,4,4,'Feels like I have legs again. 6 PRs.'],
-    ['2026-05-30','Return to Kedumba',16.5,699,1.6,4,4,'Hard down, all-day pace up. 25 PRs. Cheers Damien Gooch for the push.'],
-    ['2026-05-31','Grose Valley Tour',20.5,1268,3.2,4,4,'Fun morning with Jinwoo and the boys. Only goal: run horse track. Done.'],
-    ['2026-06-01','Morning Weight Training - Upper',0,0,0.9,3,3,'Upper session'],
-    ['2026-06-02','Back in the Lab - 4x6min intervals',13,49,0.95,4,5,'Target 3:50/km. Last rep spicy. 16 PRs.'],
-    ['2026-06-03','Morning Weight Training - Legs + Uphill Treadmill',3,450,1.25,4,4,'Squat, lunge, Zercher, RDL, calf, tib. 450m treadmill vert.'],
-    ['2026-06-04','Grand View FT Hill Reps',12.2,523,1.2,4,4,'3.25 reps ~45min. Race-specific stimulus.'],
-    ['2026-06-05','Morning Grose - Easy Long',20,381,1.9,3,4,'Cheeky KOM hunt at the end. 2 PRs.'],
-    ['2026-06-06','Korowal Kapers - Big Day',36.8,2194,4.9,5,5,'Unreal training run. 5hrs in the bush solo. 34 PRs. Biggest day of the block.'],
-    ['2026-06-08','Morning Weight Training - Upper',0,0,0.9,3,3,'Upper session'],
-  ];
-
-  const newRuns={...RUNS};
-  activities.forEach(([dateStr,label,km,vert,hrs,perf,exec,note])=>{
-    const slot=dateLookup[dateStr];
-    if(!slot) return;
-    const {wIdx,dIdx}=slot;
-    const key='w'+wIdx+'-d'+dIdx;
-    if(newRuns[key]) return; // don't overwrite
-    newRuns[key]=[{
-      id:newActId(),
-      label,
-      type: autoUpgradeType(
-        (label.toLowerCase().includes('strength')||label.toLowerCase().includes('weight'))?'strength':'easy',
-        km
-      ),
-      actualKm:km, actualVert:vert, actualHrs:hrs,
-      perf:String(perf), exec:String(exec), note,
-      completed:true, ts:new Date(dateStr+'T12:00:00').getTime()
-    }];
-  });
-
-  RUNS=newRuns;
-  S.set(SK.runs,RUNS);
-}
-
-// ============================================================
-// SAMPLE PLAN
-// ============================================================
-// 4-week intro plan based on Jaime's training patterns.
-// Sessions are marked _sample:true so they can be bulk-cleared on iCal import.
-// Week structure: Mon upper strength / Tue intervals / Wed legs+treadmill /
-//                Thu easy trail / Fri shakeout / Sat climb or long / Sun long + race wk4
-
-const SAMPLE_SESSIONS = [
-  // WEEK 1 -- RECOVERY / BASE
-  {day:'Mon',wk:1,label:'Upper Body Strength',type:'strength',km:0,vert:0,hrs:0.75,
-    detail:'Bench press, rows, pull-ups, shoulder press. Keep it aerobic -- no max effort sets. Focus on movement quality.'},
-  {day:'Tue',wk:1,label:'Easy Intervals -- 4x6min',type:'intervals',km:10,vert:100,hrs:1,
-    detail:'Warm up 2km, then 4x6min at 3:50-4:00/km with 2min jog recovery. Cool down easy. Total ~10km.'},
-  {day:'Wed',wk:1,label:'Legs Strength + Treadmill Climb',type:'strength',km:3,vert:300,hrs:1.25,
-    detail:'Squat 3x6 at 80% 1RM, barbell lunges, single-leg RDL, calf raises, tibialis raises. Then 40min treadmill at 10-12% incline.'},
-  {day:'Thu',wk:1,label:'Easy Trail Run',type:'easy',km:17,vert:300,hrs:2,
-    detail:'Zone 2 the whole way. 135-148bpm. Conversational effort. Good opportunity to practise race nutrition -- aim for 60g carbs/hr.'},
-  {day:'Fri',wk:1,label:'Shakeout',type:'easy',km:6,vert:50,hrs:0.5,
-    detail:'30-40min easy. Flush the legs. This is recovery, not training.'},
-  {day:'Sat',wk:1,label:'Trail Climb Session',type:'long',km:20,vert:700,hrs:3,
-    detail:'Find a sustained climb -- aim for 600-800m vert. Run easy on the flat sections, hike the steep stuff. Practise power hiking technique.'},
-  {day:'Sun',wk:1,label:'Back-to-Back Long Run',type:'long',km:17,vert:350,hrs:2,
-    detail:'Easy effort on tired legs. This is the point -- learning to run fatigued. Keep HR in Z2 even if pace suffers.'},
-
-  // WEEK 2 -- BUILD
-  {day:'Mon',wk:2,label:'Upper Body Strength',type:'strength',km:0,vert:0,hrs:0.75,
-    detail:'Progress load from Week 1 where it felt easy. Maintain full range of motion.'},
-  {day:'Tue',wk:2,label:'Hill Reps -- 6x3min',type:'intervals',km:11,vert:250,hrs:1.25,
-    detail:'Find a steep trail hill. 6x3min uphill at hard effort (155-160bpm), walk/jog back down. Total ~11km with warm-up and cool-down.'},
-  {day:'Wed',wk:2,label:'Legs Strength + Treadmill Climb',type:'strength',km:4,vert:450,hrs:1.5,
-    detail:'Squat up to working weight, barbell lunges, single-leg RDL, calf raises. Then 60min treadmill incline -- push the last 15min.'},
-  {day:'Thu',wk:2,label:'Easy Trail Run',type:'easy',km:18,vert:350,hrs:2,
-    detail:'Zone 2. Add 2x15min Z3 blocks mid-run on uphills. Gut practice -- caffeinated gels if racing with them.'},
-  {day:'Fri',wk:2,label:'Shakeout',type:'easy',km:6,vert:50,hrs:0.5,
-    detail:'Easy 30min. Optional 4x20sec strides at the end if legs feel good.'},
-  {day:'Sat',wk:2,label:'Big Climb Day',type:'long',km:24,vert:1100,hrs:3.5,
-    detail:'Target 1000-1200m vert. Blackheath horse track or equivalent. Hike the steep sections with poles. Final 45min at race effort.'},
-  {day:'Sun',wk:2,label:'Back-to-Back Long Run',type:'long',km:20,vert:400,hrs:2.5,
-    detail:'Moderate effort. Practice race nutrition -- 80g carbs/hr. Note any gut issues.'},
-
-  // WEEK 3 -- SHARPEN
-  {day:'Mon',wk:3,label:'Upper Body Strength -- Maintain',type:'strength',km:0,vert:0,hrs:0.75,
-    detail:'Maintenance load only. No new PRs this week. Volume drops, quality stays.'},
-  {day:'Tue',wk:3,label:'Race-Pace Effort -- 3x10min',type:'intervals',km:13,vert:150,hrs:1.25,
-    detail:'3x10min at goal race effort (148-153bpm) with 3min jog recovery. Flat or slight uphill. This is your race-day intensity -- practise it.'},
-  {day:'Wed',wk:3,label:'Legs Strength + Short Treadmill',type:'strength',km:3,vert:250,hrs:1,
-    detail:'Reduce squat volume -- 3x5 at 70% 1RM. Single-leg work, calf, tibialis. 30min treadmill at 12% -- easy effort.'},
-  {day:'Thu',wk:3,label:'Easy Trail -- Sharpener',type:'easy',km:14,vert:250,hrs:1.5,
-    detail:'Mostly Z2 with 4x1min surges at race effort on uphills. Keep the legs moving without accumulating fatigue.'},
-  {day:'Fri',wk:3,label:'Rest or Shakeout',type:'rest',km:0,vert:0,hrs:0,
-    detail:'Full rest or 20min easy walk. Save legs for the weekend.'},
-  {day:'Sat',wk:3,label:'Moderate Long Run',type:'long',km:22,vert:700,hrs:3,
-    detail:'Easy effort. Last significant training stimulus before race week. Finish feeling like you could do more.'},
-  {day:'Sun',wk:3,label:'Easy Recovery Run',type:'easy',km:12,vert:150,hrs:1.25,
-    detail:'Very easy. Zone 1-2 only. Start thinking about race week logistics.'},
-
-  // WEEK 4 -- RACE WEEK
-  {day:'Mon',wk:4,label:'Upper Body -- Very Light',type:'strength',km:0,vert:0,hrs:0.5,
-    detail:'30-40min max. Bodyweight or very light load only. Movement, not training.'},
-  {day:'Tue',wk:4,label:'Race-Feel Strides',type:'intervals',km:6,vert:60,hrs:0.5,
-    detail:'20min easy + 6x20sec strides at race effort. Legs should feel quick and springy.'},
-  {day:'Wed',wk:4,label:'Easy Movement',type:'easy',km:4,vert:30,hrs:0.4,
-    detail:'25-30min easy walk or jog. Gear check today. Pack drop bags if relevant.'},
-  {day:'Thu',wk:4,label:'Short Shakeout',type:'easy',km:5,vert:50,hrs:0.4,
-    detail:'20-25min easy. Last run before race. No heroics.'},
-  {day:'Fri',wk:4,label:'Rest / Travel',type:'rest',km:0,vert:0,hrs:0,
-    detail:'Full rest or travel to race venue. Walk around, stay loose. Sleep is the priority.'},
-  {day:'Sat',wk:4,label:'Pre-Race Prep',type:'rest',km:0,vert:0,hrs:0,
-    detail:'Race briefing, bib collection, early dinner, early to bed. Trust your training.'},
-  {day:'Sun',wk:4,label:'RACE DAY',type:'race',km:0,vert:0,hrs:0,
-    detail:'Execute the plan. First quarter conservative. Fuel from the gun -- 80g carbs/hr. Hike the big climbs. You\'ve done the work.'},
-];
-
-function applySamplePlan(){
-  const plan=getPlan();
-  const newEdits={...EDITS};
-
-  // Build date lookup
-  const dateLookup={};
-  plan.forEach((wk,wIdx)=>{
-    wk.days.forEach((d,dIdx)=>{
-      dateLookup[slotDate(wIdx,d.day)]={wIdx,dIdx};
-    });
-  });
-
-  SAMPLE_SESSIONS.forEach(s=>{
-    // Find the slot by week offset + day name
-    const wIdx=s.wk-1;
-    if(!plan[wIdx]) return;
-    const dIdx=plan[wIdx].days.findIndex(d=>d.day===s.day);
-    if(dIdx<0) return;
-    const key='w'+wIdx+'-d'+dIdx;
-    // Don't overwrite real edits (non-sample)
-    if(newEdits[key] && !newEdits[key]._sample) return;
-    newEdits[key]={label:s.label,type:s.type,detail:s.detail,km:s.km,vert:s.vert,hrs:s.hrs,_sample:true};
-  });
-
-  EDITS=newEdits;
-  S.set(SK.edits,EDITS);
-}
-
-function clearSamplePlan(){
-  const newEdits={};
-  Object.entries(EDITS).forEach(([k,v])=>{
-    if(!v._sample) newEdits[k]=v;
-  });
-  EDITS=newEdits;
-  S.set(SK.edits,EDITS);
-}
-
-function hasSamplePlan(){
-  return Object.values(EDITS).some(v=>v._sample);
-}
-
-// ============================================================
 // ONBOARDING
 // ============================================================
 const ONBOARDED_KEY = 'utmb_onboarded_v1';
@@ -6548,6 +6359,37 @@ function showOnboarding(){
   let step=0; // 0=welcome, 1=restore-or-new, 2=setup-hrv-race, 3=done
 
   function goto(s){ step=s; renderStep(); }
+  const ob={hrvLow:'',hrvHigh:'',rhrLow:'',rhrHigh:'',races:[],count:(CFG.countTypes||DEFAULT_COUNT_TYPES).slice(),split:!!CFG.splitRide,ytd:{},ytdRide:{},start:localDateStr(new Date())};
+  function stepHead(n,t,sub){
+    body.appendChild(div({style:{fontSize:'9px',color:'#4a4a6a',letterSpacing:'0.2em',marginBottom:'4px'}},'SETUP '+n));
+    body.appendChild(div({style:{fontSize:'14px',color:'var(--text)',marginBottom:'4px',fontFamily:"'Bebas Neue',cursive",letterSpacing:'0.06em'}},t));
+    body.appendChild(div({style:{fontSize:'11px',color:'#555',lineHeight:'1.7',marginBottom:'18px'}},sub));
+  }
+  function navRow(back,next,label){
+    const r=div({style:{display:'flex',gap:'8px'}});
+    r.appendChild(btn({class:'btn',style:{flex:'1'},onclick:()=>goto(back===1?1:back+1)},'Back'));
+    r.appendChild(btn({class:'btn btn-ok',style:{flex:'2'},onclick:next},label||'Next ->'));
+    body.appendChild(r);
+  }
+  function saveCfg(final){
+    const nv=(v,d)=>{ const x=parseFloat(v); return isFinite(x)&&x>0?x:d; };
+    CFG.hrvLow=nv(ob.hrvLow,CFG.hrvLow||45); CFG.hrvHigh=nv(ob.hrvHigh,CFG.hrvHigh||70);
+    CFG.rhrLow=nv(ob.rhrLow,CFG.rhrLow||45); CFG.rhrHigh=nv(ob.rhrHigh,CFG.rhrHigh||50);
+    const rs=ob.races.filter(r=>r.name.trim()&&validDateStr(r.date));
+    CFG.races=rs.map(r=>({name:r.name.trim(),date:r.date,dist:'',km:r.km||'',vert:'',prio:r.prio,id:newActId(),_applied:r.date+'|'+r.prio}));
+    const aR=rs.filter(r=>r.prio==='A'&&r.date>=localDateStr(new Date())).sort((x,y)=>x.date.localeCompare(y.date))[0]||rs.slice().sort((x,y)=>x.date.localeCompare(y.date))[0];
+    CFG.raceDateStr=aR?aR.date:''; CFG.raceName=aR?aR.name:'';
+    CFG.countTypes=ob.count.slice(); CFG.splitRide=!!ob.split;
+    if(final){
+      CFG.blockStartStr=ob.start; CFG.anchorStr=localDateStr(mondayOfStr(ob.start));
+      const n=o=>({sessions:parseFloat(o.sessions)||0,km:parseFloat(o.km)||0,vert:parseFloat(o.vert)||0,hrs:parseFloat(o.hrs)||0});
+      const y=n(ob.ytd), yr=n(ob.ytdRide), yy=new Date().getFullYear();
+      CFG.ytdBase=Object.assign({year:yy,until:(y.sessions||y.km||y.vert||y.hrs)?CFG.anchorStr:''},y);
+      CFG.ytdBaseRide=Object.assign({year:yy,until:(yr.sessions||yr.km||yr.vert||yr.hrs)?CFG.anchorStr:''},yr);
+    }
+    S.set(SK.cfg,CFG);
+    if(final) syncTargets();
+  }
 
   const body=div({style:{flex:'1',display:'flex',flexDirection:'column',maxWidth:'480px',margin:'0 auto',padding:'32px 24px 48px',width:'100%'}});
   overlay.appendChild(body);
@@ -6605,90 +6447,93 @@ function showOnboarding(){
       body.appendChild(btn({class:'btn',onclick:()=>goto(2)},'Set up fresh ->'));
 
     } else if(step===2){
-      // Setup: HRV/RHR + race
-      body.appendChild(div({style:{fontSize:'14px',color:'var(--text)',marginBottom:'4px',fontFamily:"'Bebas Neue',cursive",letterSpacing:'0.06em'}},'QUICK SETUP'));
-      body.appendChild(div({style:{fontSize:'11px',color:'#555',lineHeight:'1.7',marginBottom:'20px'}},'A few details make the app work for you. Everything else can be set later.'));
-
-      // HRV section
-      const hrvSect=div({style:{marginBottom:'20px'}});
-      hrvSect.appendChild(div({style:{fontSize:'11px',color:'#888',marginBottom:'10px',lineHeight:'1.6'}},
-        'Your HRV and resting HR normal ranges (from your watch). Used to score daily readiness.'));
-      const hrvGrid=div({class:'grid2',style:{marginBottom:'10px'}});
-      let hrvLow=CFG.hrvLow||45, hrvHigh=CFG.hrvHigh||70;
-      let rhrLow=CFG.rhrLow||45, rhrHigh=CFG.rhrHigh||50;
-      const hli=inp({class:'inp',type:'number',value:hrvLow,placeholder:'45'});
-      hli.addEventListener('input',()=>hrvLow=parseFloat(hli.value)||45);
-      const hhi=inp({class:'inp',type:'number',value:hrvHigh,placeholder:'70'});
-      hhi.addEventListener('input',()=>hrvHigh=parseFloat(hhi.value)||70);
-      const rli=inp({class:'inp',type:'number',value:rhrLow,placeholder:'45'});
-      rli.addEventListener('input',()=>rhrLow=parseFloat(rli.value)||45);
-      const rhi=inp({class:'inp',type:'number',value:rhrHigh,placeholder:'50'});
-      rhi.addEventListener('input',()=>rhrHigh=parseFloat(rhi.value)||50);
-      const g1=div({},[lbl('HRV low (ms)'),hli]);
-      const g2=div({},[lbl('HRV high (ms)'),hhi]);
-      const g3=div({},[lbl('RHR low (bpm)'),rli]);
-      const g4=div({},[lbl('RHR high (bpm)'),rhi]);
-      hrvGrid.appendChild(g1); hrvGrid.appendChild(g2);
-      hrvSect.appendChild(hrvGrid);
-      const rhrGrid=div({class:'grid2'});
-      rhrGrid.appendChild(g3); rhrGrid.appendChild(g4);
-      hrvSect.appendChild(rhrGrid);
-      hrvSect.appendChild(div({style:{fontSize:'9px',color:'#333',marginTop:'6px'}},'Not sure? Check your Garmin Connect, Apple Health, or Whoop app for your normal range. You can update this anytime in Settings.'));
-      body.appendChild(hrvSect);
-
-      // Race section
-      const raceSect=div({style:{marginBottom:'24px'}});
-      raceSect.appendChild(div({style:{fontSize:'11px',color:'#888',marginBottom:'10px',lineHeight:'1.6'}},'Your next goal race (A race). Optional: it drives the countdown and the season chart. Leave it blank if you have not picked one. Add more races in Settings later.'));
-      const raceGrid=div({style:{display:'flex',flexDirection:'column',gap:'10px'}});
-      let raceName=CFG.races?.[0]?.name||'', raceDate=CFG.races?.[0]?.date||'';
-      let blockStart=CFG.blockStartStr||new Date().toISOString().split('T')[0];
-      const rni=inp({class:'inp',type:'text',value:raceName,placeholder:'UTMB 2026'});
-      rni.addEventListener('input',()=>raceName=rni.value);
-      const rdi=inp({class:'inp',type:'date',value:raceDate});
-      rdi.addEventListener('input',()=>raceDate=rdi.value);
-      const bsi=inp({class:'inp',type:'date',value:blockStart});
-      bsi.addEventListener('input',()=>blockStart=bsi.value);
-      raceGrid.appendChild(div({},[lbl('Race name'),rni]));
-      raceGrid.appendChild(div({},[lbl('Race date'),rdi]));
-      raceGrid.appendChild(div({},[lbl('Start tracking from'),bsi]));
-      raceGrid.appendChild(div({style:{fontSize:'9px',color:'#333'}},'Your calendar starts at the Monday on or before this date and rolls forward from there. Today is fine.'));
-      raceSect.appendChild(raceGrid);
-      body.appendChild(raceSect);
-
-      // Optional: training before the log starts, so yearly totals are right from day one
-      const ySect=div({style:{marginBottom:'24px'}});
-      ySect.appendChild(div({style:{fontSize:'11px',color:'#888',marginBottom:'10px',lineHeight:'1.6'}},'Training so far this year (optional). Takes your yearly totals from Strava or your watch up to the start date above. Leave at zero to start fresh.'));
-      let yS=0,yK=0,yV=0,yH=0;
-      const yGrid=div({class:'grid2'});
-      const yIn=(label,set)=>{ const i=inp({class:'inp',type:'number',value:'',placeholder:'0'}); i.addEventListener('input',()=>set(parseFloat(i.value)||0)); yGrid.appendChild(div({},[lbl(label),i])); };
-      yIn('Sessions',v=>yS=v); yIn('Distance (km)',v=>yK=v); yIn('Vert (m)',v=>yV=v); yIn('Time (hrs)',v=>yH=v);
-      ySect.appendChild(yGrid);
-      body.appendChild(ySect);
-
-      const errMsg=div({style:{fontSize:'11px',color:'#ff6b6b',marginBottom:'10px',minHeight:'16px'}});
-      body.appendChild(errMsg);
-
-      body.appendChild(btn({class:'btn btn-ok',onclick:()=>{
-        if(raceName.trim()&&!validDateStr(raceDate)){ errMsg.textContent='Enter a valid race date, or clear the race name.'; return; }
-        if(!validDateStr(blockStart)){ errMsg.textContent='Enter a valid start date.'; return; }
-        // Apply to CFG
-        CFG.hrvLow=hrvLow; CFG.hrvHigh=hrvHigh;
-        CFG.rhrLow=rhrLow; CFG.rhrHigh=rhrHigh;
-        CFG.blockStartStr=blockStart; CFG.anchorStr=localDateStr(mondayOfStr(blockStart));
-        const hasRace=!!raceName.trim();
-        CFG.raceDateStr=hasRace?raceDate:''; CFG.raceName=hasRace?raceName:'';
-        CFG.races=hasRace?[{name:raceName,date:raceDate,dist:'',km:'',vert:'',prio:'A',id:newActId(),_applied:raceDate+'|A'}]:[];
-        CFG.ytdBase={year:new Date().getFullYear(),until:(yS||yK||yV||yH)?CFG.anchorStr:'',sessions:yS,km:yK,vert:yV,hrs:yH};
-        S.set(SK.cfg,CFG);
-        syncTargets();
-        markOnboarded();
-        goto(3);
-      }},'Next ->'));
-
-      body.appendChild(btn({style:{padding:'10px',background:'transparent',border:'none',color:'#333',fontSize:'11px',marginTop:'8px',width:'100%'},
-        onclick:()=>{markOnboarded();overlay.remove();render();}},'Skip for now'));
+      // Setup 1/4: HRV + RHR
+      stepHead('1 of 4','READINESS','Your normal HRV and resting heart rate ranges from your watch. They score your daily readiness. Leave blank to use typical values (HRV 45-70 ms, RHR 45-50 bpm); you can change them later in Settings.');
+      const mk=(label,key,ph)=>{ const i=inp({class:'inp',type:'number',value:ob[key],placeholder:ph}); i.addEventListener('input',()=>{ ob[key]=i.value; }); return div({},[lbl(label),i]); };
+      const g1=div({class:'grid2',style:{marginBottom:'10px'}},[mk('HRV low (ms)','hrvLow','45'),mk('HRV high (ms)','hrvHigh','70')]);
+      const g2=div({class:'grid2',style:{marginBottom:'10px'}},[mk('RHR low (bpm)','rhrLow','45'),mk('RHR high (bpm)','rhrHigh','50')]);
+      body.appendChild(g1); body.appendChild(g2);
+      body.appendChild(div({style:{fontSize:'9px',color:'#555',marginBottom:'24px',lineHeight:'1.6'}},'Check Garmin Connect, Apple Health or Whoop for your baseline range.'));
+      navRow(1,()=>{ saveCfg(); goto(3); });
 
     } else if(step===3){
+      // Setup 2/4: races
+      stepHead('2 of 4','UPCOMING RACES','Add the races you are training for. A races (priority) drive the countdown and the season chart. Optional, and you can add more later on the Season tab.');
+      const list=div({});
+      body.appendChild(list);
+      const draw=()=>{
+        list.innerHTML='';
+        ob.races.forEach((r,i)=>{
+          const c=div({style:{padding:'12px',background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'8px',marginBottom:'10px'}});
+          const n=inp({class:'inp',type:'text',value:r.name,placeholder:'Race name'}); n.addEventListener('input',()=>{ r.name=n.value; });
+          const d=inp({class:'inp',type:'date',value:r.date}); d.addEventListener('input',()=>{ r.date=d.value; });
+          const k=inp({class:'inp',type:'number',value:r.km,placeholder:'km (optional)'}); k.addEventListener('input',()=>{ r.km=k.value; });
+          const pr=div({style:{display:'flex',gap:'6px'}});
+          ['A','B','C'].forEach(p=>pr.appendChild(btn({style:{flex:'1',padding:'8px',borderRadius:'5px',fontSize:'11px',background:r.prio===p?'#fd79a825':'var(--bg-input)',border:'1px solid '+(r.prio===p?'#fd79a8':'var(--border-btn)'),color:r.prio===p?'#fd79a8':'var(--text-mute)'},onclick:()=>{ r.prio=p; draw(); }},p+(p==='A'?' race':''))));
+          c.appendChild(div({style:{marginBottom:'8px'}},[lbl('Name'),n]));
+          c.appendChild(div({class:'grid2',style:{marginBottom:'8px'}},[div({},[lbl('Date'),d]),div({},[lbl('Distance'),k])]));
+          c.appendChild(lbl('Priority')); c.appendChild(pr);
+          if(ob.races.length>0) c.appendChild(btn({style:{marginTop:'8px',padding:'4px 0',background:'transparent',border:'none',color:'#666',fontSize:'10px'},onclick:()=>{ ob.races.splice(i,1); draw(); }},'Remove'));
+          list.appendChild(c);
+        });
+      };
+      if(!ob.races.length) ob.races.push({name:'',date:'',km:'',prio:'A'});
+      draw();
+      body.appendChild(btn({style:{padding:'8px 12px',borderRadius:'5px',fontSize:'10px',background:'var(--bg-input)',border:'1px dashed var(--border-btn)',color:'var(--text-mute)',width:'100%',marginBottom:'16px'},onclick:()=>{ ob.races.push({name:'',date:'',km:'',prio:ob.races.some(x=>x.prio==='A')?'B':'A'}); draw(); }},'+ Add another race'));
+      const err=div({style:{fontSize:'11px',color:'#ff6b6b',marginBottom:'10px',minHeight:'16px'}}); body.appendChild(err);
+      navRow(2,()=>{
+        for(const r of ob.races){ if((r.name.trim()||r.date)&&(!r.name.trim()||!validDateStr(r.date))){ err.textContent='Each race needs a name and a valid date. Clear the name and date to leave it out.'; return; } }
+        saveCfg(); goto(4);
+      });
+
+    } else if(step===4){
+      // Setup 3/4: what counts + bike split
+      stepHead('3 of 4','WHAT COUNTS','Choose which activities count towards your km, vert and time totals and the weekly progress bars.');
+      const grid=div({style:{display:'flex',gap:'6px',flexWrap:'wrap',marginBottom:'18px'}});
+      const drawT=()=>{
+        grid.innerHTML='';
+        COUNT_TOGGLE_GROUPS.forEach(g=>{
+          const on=g.types.some(t=>ob.count.indexOf(t)>=0);
+          grid.appendChild(btn({style:{padding:'8px 14px',borderRadius:'4px',fontSize:'11px',background:on?g.color+'25':'#0a0a18',border:'1px solid '+(on?g.color:'#2a2a4a'),color:on?g.color:'#666'},onclick:()=>{
+            if(on) ob.count=ob.count.filter(t=>g.types.indexOf(t)<0); else ob.count=ob.count.concat(g.types.filter(t=>ob.count.indexOf(t)<0));
+            drawT(); drawS(); }},g.label));
+        });
+      };
+      body.appendChild(grid); 
+      const splitWrap=div({style:{marginBottom:'24px'}}); body.appendChild(splitWrap);
+      const drawS=()=>{
+        splitWrap.innerHTML='';
+        const rideOn=ob.count.indexOf('ride')>=0;
+        splitWrap.appendChild(div({style:{fontSize:'11px',color:'#888',lineHeight:'1.6',marginBottom:'8px'}},'Doing a lot of riding? Keep bike totals in their own table, so run totals stay run only.'));
+        const b=btn({style:{padding:'10px 12px',borderRadius:'5px',fontSize:'11px',textAlign:'left',width:'100%',background:ob.split?'#06b6d425':'var(--bg-input)',border:'1px solid '+(ob.split?'#06b6d4':'var(--border-btn)'),color:ob.split?'#06b6d4':'var(--text-mute)'},onclick:()=>{ ob.split=!ob.split; if(ob.split&&ob.count.indexOf('ride')<0) ob.count.push('ride'); drawT(); drawS(); }},(ob.split?'ON':'OFF')+'  -  Track bike separately from run');
+        splitWrap.appendChild(b);
+      };
+      drawT(); drawS();
+      navRow(3,()=>{ saveCfg(); goto(5); });
+
+    } else if(step===5){
+      // Setup 4/4: year so far
+      stepHead('4 of 4','YEAR SO FAR','Training before today this year (optional), from Strava or your watch. It sets your year-to-date totals from day one. Leave at 0 to start from scratch.');
+      const yIn=(o,label,key,grid)=>{ const i=inp({class:'inp',type:'number',value:o[key]||'',placeholder:'0'}); i.addEventListener('input',()=>{ o[key]=i.value; }); grid.appendChild(div({},[lbl(label),i])); };
+      body.appendChild(div({style:{fontSize:'10px',letterSpacing:'0.12em',color:'var(--text-mute)',marginBottom:'6px'}},ob.split?'RUN':'ALL COUNTED ACTIVITIES'));
+      const g1=div({class:'grid2',style:{marginBottom:'14px'}});
+      yIn(ob.ytd,'Sessions','sessions',g1); yIn(ob.ytd,'Distance (km)','km',g1); yIn(ob.ytd,'Vert (m)','vert',g1); yIn(ob.ytd,'Time (hrs)','hrs',g1);
+      body.appendChild(g1);
+      if(ob.split){
+        body.appendChild(div({style:{fontSize:'10px',letterSpacing:'0.12em',color:'#06b6d4',marginBottom:'6px'}},'BIKE'));
+        const g2=div({class:'grid2',style:{marginBottom:'14px'}});
+        yIn(ob.ytdRide,'Sessions','sessions',g2); yIn(ob.ytdRide,'Distance (km)','km',g2); yIn(ob.ytdRide,'Vert (m)','vert',g2); yIn(ob.ytdRide,'Time (hrs)','hrs',g2);
+        body.appendChild(g2);
+      }
+      const bsi=inp({class:'inp',type:'date',value:ob.start}); bsi.addEventListener('input',()=>{ ob.start=bsi.value; });
+      body.appendChild(div({style:{marginBottom:'6px'}},[lbl('Start tracking from'),bsi]));
+      body.appendChild(div({style:{fontSize:'9px',color:'#555',marginBottom:'18px',lineHeight:'1.6'}},'Your calendar starts at the Monday on or before this date. Today is fine. The numbers above cover everything before it.'));
+      const err=div({style:{fontSize:'11px',color:'#ff6b6b',marginBottom:'10px',minHeight:'16px'}}); body.appendChild(err);
+      navRow(4,()=>{ if(!validDateStr(ob.start)){ err.textContent='Enter a valid start date.'; return; } saveCfg(true); markOnboarded(); goto(6); },'Finish ->');
+      body.appendChild(btn({style:{padding:'10px',background:'transparent',border:'none',color:'#444',fontSize:'11px',marginTop:'8px',width:'100%'},
+        onclick:()=>{markOnboarded();overlay.remove();render();}},'Skip for now'));
+
+    } else if(step===6){
       body.appendChild(div({style:{fontSize:'14px',color:'var(--text)',marginBottom:'4px',fontFamily:"'Bebas Neue',cursive",letterSpacing:'0.06em'}},'HOW IT WORKS'));
       body.appendChild(div({style:{fontSize:'11px',color:'#555',lineHeight:'1.7',marginBottom:'16px'}},'A weekly loop. Nothing here needs an account or sends your data anywhere.'));
       [['1. Plan it with Claude','Open Settings, tap Copy for coach and paste it into a chat with Claude. Ask for what you want, for example "plan me a 12 week block for my 50k". Paste the plan back with Paste plan and check each day before it saves. You can also build a week by hand with PLAN THIS WEEK.'],
