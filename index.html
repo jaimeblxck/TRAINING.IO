@@ -2948,7 +2948,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r56';
+const APP_BUILD='29 Nov r57';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -3104,6 +3104,7 @@ function weekSnap(i,withDays){
   if(st.ready!=null) o.readiness=st.ready;
   if(rv&&!rv.skipped){ o.review={feel:rv.feel||'',comment:rv.comment||'',forNextWeek:rv.next||''}; }
   if(t.note) o.weekNote=t.note;
+  if(!isStockValues(t)&&(parseFloat(t.km)>0||parseFloat(t.vert)>0||parseFloat(t.hrs)>0)) o.target={km:Math.round(parseFloat(t.km)||0),vert:Math.round(parseFloat(t.vert)||0),time:hmStr(parseFloat(t.hrs)||0)};
   if(withDays){
     o.days=[];
     for(let d=0;d<7;d++){
@@ -3119,13 +3120,19 @@ function buildCoachPack(want){
   const past=[]; for(let i=Math.max(0,cw-7);i<=cw;i++){ if(weekHasSessions(i)||weekReview(i)) past.push(weekSnap(i,i>=cw-1)); }
   const ahead=[]; for(let i=cw+1;i<tw&&ahead.length<8;i++){ if(weekHasSessions(i)) ahead.push(weekSnap(i,true)); }
   const cur=weekSnap(cw,true);
+  const macro=[]; { const na=getNextARace(), endI=na?Math.max(weekIdxOfDate(na.date),cw+3):cw+25;
+    for(let i=cw+1;i<tw&&i<=endI&&macro.length<40;i++){ const t=TARGETS[i]||{}, ty=typeKnown(t,i)?t.type:null, set=!isStockValues(t)&&(parseFloat(t.km)>0||parseFloat(t.vert)>0||parseFloat(t.hrs)>0);
+      if(!ty&&!set) continue;
+      const m={start:localDateStr(weekDates(i).mon),type:ty,sessions:weekHasSessions(i)};
+      if(set) m.target={km:Math.round(parseFloat(t.km)||0),vert:Math.round(parseFloat(t.vert)||0),time:hmStr(parseFloat(t.hrs)||0)};
+      if(t.note) m.note=t.note; macro.push(m); } }
   const ready=[];
   for(let k=13;k>=0;k--){
     const d=new Date(); d.setDate(d.getDate()-k); const ds=localDateStr(d); const e=LOG[ds]; if(!e) continue;
     ready.push({date:ds,score:logReadiness(e),decision:e.decision||'',hrv:e.hrv||'',rhr:e.rhr||'',sleep:e.sleep||'',legs:e.legs||'',mood:e.mood||'',rpe:e.rpe||''});
   }
   const json={format:'training-os-coach-pack',v:1,today:td,dow:DOWN[(new Date().getDay()+6)%7],
-    wantThisWeek:want||'',races:races,currentWeek:cur,lastWeeks:past,plannedAhead:ahead,readiness14d:ready};
+    wantThisWeek:want||'',races:races,currentWeek:cur,lastWeeks:past,plannedAhead:ahead,macroPlan:macro,readiness14d:ready};
   // ---- plain text ----
   const L=[];
   L.push('TRAINING OS COACH PACK (v1) - '+td+' ('+json.dow+')');
@@ -3146,7 +3153,7 @@ function buildCoachPack(want){
   if(!races.length) L.push('- none set');
   L.push('');
   const wl=w=>{
-    let s='Week '+w.start+' to '+w.end+(w.type?' ['+w.type+']':'')+' | plan '+(w.plan?w.plan.km+'km '+w.plan.vert+'m '+w.plan.time+'h':'n/a')+' | actual '+w.actual.km+'km '+w.actual.vert+'m '+(w.actual.time||'0:00')+'h | sessions '+w.sessions;
+    let s='Week '+w.start+' to '+w.end+(w.type?' ['+w.type+']':'')+(w.target?' | TARGET '+w.target.km+'km '+w.target.vert+'m '+w.target.time+'h':'')+' | plan '+(w.plan?w.plan.km+'km '+w.plan.vert+'m '+w.plan.time+'h':'n/a')+' | actual '+w.actual.km+'km '+w.actual.vert+'m '+(w.actual.time||'0:00')+'h | sessions '+w.sessions;
     if(w.peakRpe) s+=' | peak RPE '+w.peakRpe;
     if(w.avgPace) s+=' | avg pace '+w.avgPace;
     if(w.readiness!=null) s+=' | readiness '+w.readiness;
@@ -3174,6 +3181,12 @@ function buildCoachPack(want){
   if(ahead.length){
     L.push('ALREADY PLANNED AHEAD');
     ahead.forEach(w=>{ L.push('- '+wl(w)); dayLines(w); });
+    L.push('');
+  }
+  if(macro.length){
+    L.push('MACRO PLAN (week types and targets I have set ahead; "sessions written" means the days are already planned)');
+    macro.forEach(m=>L.push('- Week of '+m.start+(m.type?' ['+m.type+']':'')+(m.target?' TARGET '+m.target.km+'km '+m.target.vert+'m '+m.target.time+'h':'')+(m.sessions?' (sessions written)':' (no sessions yet)')+(m.note?' | '+m.note:'')));
+    L.push('When I ask for sessions in these weeks, make each week add up to its TARGET (km, vert and time within about 5%) and keep my usual weekly routine. Do not change a week type or target unless I ask.');
     L.push('');
   }
   L.push('READINESS (last 14 days, score/100)');
@@ -4315,7 +4328,6 @@ function renderSeason(){
   const nextA=getNextARace(), lastA=getLastARace();
   const td=today();
   const cw=curWeek()-1;
-  wrap.appendChild(buildBlockProgress());
   wrap.appendChild(buildMacroCard());
 
   // races (editable here)
