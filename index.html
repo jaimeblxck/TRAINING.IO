@@ -2948,7 +2948,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r55';
+const APP_BUILD='29 Nov r56';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -3185,6 +3185,7 @@ function buildCoachPack(want){
   L.push('Reply with ONE json block like this. Dates are YYYY-MM-DD. Only list the days you want to set; a day with an empty sessions list means rest. Logged sessions are never overwritten unless I tick them.');
   L.push('WEEKLY CHECK: also include last week as completed sessions straight from Strava so the app can correct anything I logged wrongly: add "done":true and "strava":"<activity id>" to each session with the exact Strava distance (km), climb (vert) and moving time ("h:mm:ss"). Match by day, distance and time. Strava is the source of truth.');
   L.push('If I ask for a multi-week block, add one entry to weeks for each week (start = that Monday), list all 7 days of each week, and set each week type.');
+  L.push('For weeks further out I may ask for a week-level macro plan only: give start, type, note and weekly targets "km", "vert" (metres) and "hrs" (decimal hours) and leave days out. The detail is filled in closer to the time.');
   L.push('types: easy, intervals, long, race, strength, ride, walk, sauna, other. time as "h:mm". Give any two of km/time/pace (pace "m:ss" per km) and the app fills in the third. week type: BUILD, PEAK, SHARPEN, TAPER, RACE, DELOAD, RECOVERY.');
   L.push('```json');
   L.push('{"v":1,"weeks":[{"start":"YYYY-MM-DD(Monday)","type":"TAPER","note":"optional","days":[{"date":"YYYY-MM-DD","sessions":[{"type":"easy","label":"Easy run","km":8,"vert":100,"time":"0:50"},{"type":"strength","time":"0:40"}]},{"date":"YYYY-MM-DD","sessions":[]}]}]}');
@@ -3340,7 +3341,9 @@ function parsePlanText(txt){
       const ws=parseDateLoose(w.start||w.monday||w.date||w.weekStart);
       const wt=normWeekType(w.type||w.weekType);
       if(w.type&&!wt) warn.push('Week '+(wi+1)+': unknown week type "'+w.type+'" - ignored');
-      if(ws&&(wt||w.note)) weeks.push({start:ws,type:wt,note:w.note?String(w.note).slice(0,300):''});
+      const tgK=numLoose(w.km!=null?w.km:w.targetKm), tgV=numLoose(w.vert!=null?w.vert:w.targetVert), tgH=w.hrs!=null?parseDurLoose(w.hrs,'hrs'):(w.targetHrs!=null?parseDurLoose(w.targetHrs,'hrs'):0);
+      const tg=(tgK>0||tgV>0||tgH>0)?{km:Math.round(tgK),vert:Math.round(tgV),hrs:Math.round(tgH*10)/10}:null;
+      if(ws&&(wt||w.note||tg)) weeks.push({start:ws,type:wt,note:w.note?String(w.note).slice(0,300):'',tg:tg});
       (w.days||[]).forEach((d,di)=>addDay(d.date||d.day,d.sessions||d.workouts||(d.type?[d]:[]),'Week '+(wi+1)+' day '+(di+1)));
     });
     topDays.forEach((d,di)=>addDay(d.date||d.day,d.sessions||d.workouts||(d.type?[d]:[]),'Day '+(di+1)));
@@ -3448,12 +3451,14 @@ function buildImportPlan(parsed){
     const wIdx=weekIdxOfDate(w.start);
     if(wIdx<0||wIdx>=tw){ skipped.push('week of '+w.start+': outside the planning range'); return; }
     const o=(weekMap[wIdx]=weekMap[wIdx]||{wIdx,type:null,note:'',typeOn:true});
-    if(w.type) o.type=w.type; if(w.note) o.note=w.note;
+    if(w.type) o.type=w.type; if(w.note) o.note=w.note; if(w.tg) o.tg=w.tg;
   });
   const weeks=Object.keys(weekMap).map(Number).sort((a,b)=>a-b).map(i=>{
     const o=weekMap[i]; const t=TARGETS[i]||{};
     o.curType=typeKnown(t,i)?t.type:null;
     o.typeChange=!!o.type&&o.type!==o.curType;
+    o.tgChange=!!o.tg&&!(t.set&&t.manual&&Math.round(t.km||0)===o.tg.km&&Math.round(t.vert||0)===o.tg.vert&&Math.abs((t.hrs||0)-o.tg.hrs)<0.06);
+    o.tgOn=o.tgChange;
     return o;
   });
   return {items,weeks,skipped};
@@ -3477,7 +3482,7 @@ function applyImportPlan(plan){
   });
   plan.weeks.forEach(w=>{
     const hasDays=plan.items.some(it=>it.on&&!it.hist&&it.wIdx===w.wIdx);
-    if(!(w.typeOn&&w.typeChange)&&!w.note&&!hasDays) return;
+    if(!(w.typeOn&&w.typeChange)&&!w.note&&!hasDays&&!(w.tg&&w.tgOn&&w.tgChange)) return;
     if(!(w.wIdx in undo.targets)) undo.targets[w.wIdx]=TARGETS[w.wIdx]?JSON.parse(JSON.stringify(TARGETS[w.wIdx])):null;
     touchedWeeks[w.wIdx]=true;
   });
@@ -3488,7 +3493,9 @@ function applyImportPlan(plan){
     const setType=w&&w.typeOn&&w.typeChange;
     if(setType){ t.type=w.type; t.manual=true; delete t.auto; }
     if(w&&w.note) t.note=w.note;
-    if(setType||typeKnown(t,i)){
+    const setTg=w&&w.tg&&w.tgOn&&w.tgChange;
+    if(setTg){ t.km=w.tg.km; t.vert=w.tg.vert; t.hrs=w.tg.hrs; t.manual=true; t.set=true; t.macro=true; delete t.auto; if(!typeKnown(t,i)&&!setType) t.type=t.type||'BUILD'; }
+    if(!setTg&&!t.macro&&(setType||typeKnown(t,i))){
       let km=0,vert=0,hrs=0; const ct=CFG.countTypes||DEFAULT_COUNT_TYPES;
       for(let d=0;d<7;d++) getDayActivities(i,d).forEach(a=>{ if(ct.indexOf(a.type||'easy')>=0){ const e=actEffective(a); km+=e.km; vert+=e.vert; hrs+=e.hrs; } });
       t.km=Math.round(km); t.vert=Math.round(vert); t.hrs=Math.round(hrs*10)/10; t.set=true;
@@ -3638,8 +3645,8 @@ function showImportReview(parsed){
     const draw=()=>{
       host.innerHTML='';
       const nOn=plan.items.filter(i=>i.on).length;
-      summary.textContent=plan.items.length+' day'+(plan.items.length===1?'':'s')+' in the plan \u00b7 '+nOn+' will change'+(plan.items.some(i=>i.logged)?' \u00b7 days with logged sessions are off by default':'');
-      apply.textContent='Apply '+nOn+' day'+(nOn===1?'':'s');
+      summary.textContent=plan.items.length+' day'+(plan.items.length===1?'':'s')+' in the plan \u00b7 '+nOn+' will change'+(plan.weeks.some(w=>w.tgChange)?' \u00b7 '+plan.weeks.filter(w=>w.tgChange&&w.tgOn).length+' week target'+(plan.weeks.filter(w=>w.tgChange&&w.tgOn).length===1?'':'s'):'')+(plan.items.some(i=>i.logged)?' \u00b7 days with logged sessions are off by default':'');
+      const nT=plan.weeks.filter(w=>w.tgChange&&w.tgOn).length; apply.textContent='Apply '+(nOn?nOn+' day'+(nOn===1?'':'s'):'')+(nOn&&nT?' + ':'')+(nT?nT+' week target'+(nT===1?'':'s'):'')+(!nOn&&!nT?'0 changes':'');
       const wIdxs=[]; plan.items.forEach(i=>{ if(wIdxs.indexOf(i.wIdx)<0) wIdxs.push(i.wIdx); }); plan.weeks.forEach(w=>{ if(wIdxs.indexOf(w.wIdx)<0) wIdxs.push(w.wIdx); });
       wIdxs.sort((a,b)=>a-b).forEach(wi=>{
         const wk=plan.weeks.find(w=>w.wIdx===wi); const wd=weekDates(wi);
@@ -3654,6 +3661,11 @@ function showImportReview(parsed){
           const tb=btn({style:{display:'flex',alignItems:'center',gap:'5px',background:'transparent',border:'none',padding:'0',fontSize:'9.5px',color:'var(--text-dim)'},onclick:()=>{ wk.typeOn=!wk.typeOn; draw(); }});
           tb.appendChild(tick(wk.typeOn,WTC[wk.type])); tb.appendChild(span({},(wk.curType||'unset')+' \u2192 '+wk.type));
           hd.appendChild(tb);
+        }
+        if(wk&&wk.tgChange){
+          const gb=btn({style:{display:'flex',alignItems:'center',gap:'5px',background:'transparent',border:'none',padding:'0',fontSize:'9.5px',color:'var(--text-dim)'},onclick:()=>{ wk.tgOn=!wk.tgOn; draw(); }});
+          gb.appendChild(tick(wk.tgOn,'#b8ff4f')); gb.appendChild(span({},'targets '+wk.tg.km+'km \u00b7 '+calN(wk.tg.vert)+'m \u00b7 '+wk.tg.hrs+'h'));
+          hd.appendChild(gb);
         }
         card.appendChild(hd);
         if(wk&&wk.note) card.appendChild(div({style:{fontSize:'9.5px',color:'var(--text-mute)',marginBottom:'6px',lineHeight:'1.4'}},'Note: '+wk.note));
@@ -4192,12 +4204,119 @@ function buildRacesCard(onAfter){
   return racesCard;
 }
 
+let MACRO_END=(function(){ try{ return localStorage.getItem('utmb_macro_end_v1')||'a'; }catch(e){ return 'a'; } })();
+let MACRO_SCROLL=null;
+const MACRO_LET={BUILD:'B',PEAK:'P',SHARPEN:'S',TAPER:'T',RACE:'X',DELOAD:'D',RECOVERY:'R'};
+function macroRange(){
+  const nW=getPlan().length, cw=curWeek()-1; let lo=Math.max(0,cw-4), hi=cw+25; const e=MACRO_END;
+  if(e==='a'){ const a=getNextARace(); if(a) hi=Math.max(weekIdxOfDate(a.date),cw+3); }
+  else if(e.indexOf('r:')===0){ const r=getRaces().find(x=>x.date===e.slice(2)); if(r) hi=weekIdxOfDate(r.date); }
+  else if(+e>0) hi=cw+(+e)-1;
+  hi=Math.min(nW-1,Math.max(hi,cw)); lo=Math.min(lo,hi); return {lo:lo,hi:hi,cw:cw};
+}
+function macroVals(i,cw){
+  const t=TARGETS[i], known=typeKnown(t,i), wp=weekPlanned(i)||{km:0,vert:0,hrs:0}, past=i<cw;
+  let lg={km:0,vert:0,hrs:0}; for(let d=0;d<7;d++){ const q=getDayTotals(i,d); lg.km+=q.km; lg.vert+=q.vert; lg.hrs+=q.hrs; }
+  const set=!!t&&!isStockValues(t)&&(parseFloat(t.km)>0||parseFloat(t.vert)>0||parseFloat(t.hrs)>0);
+  const tg=set?{km:parseFloat(t.km)||0,vert:parseFloat(t.vert)||0,hrs:parseFloat(t.hrs)||0}:{km:wp.km||0,vert:wp.vert||0,hrs:wp.hrs||0};
+  const v=past?lg:tg;
+  return {type:known?t.type:null,km:v.km,vert:v.vert,hrs:v.hrs,logged:lg,past:past,cur:i===cw,hasData:(v.km>0||v.vert>0||v.hrs>0)};
+}
+function buildMacroCard(){
+  const R=macroRange(), lo=R.lo, hi=R.hi, cw=R.cw, n=hi-lo+1;
+  const card=div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'14px 12px',marginBottom:'12px'}});
+  const hd=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',gap:'8px',marginBottom:'8px'}});
+  hd.appendChild(span({style:{fontSize:'9px',letterSpacing:'0.14em',color:'var(--text-mute)'}},'MACRO CYCLE'));
+  const sel=el('select',{'aria-label':'Macro range'});
+  sel.style.cssText='font-size:10px;padding:4px 6px;border-radius:6px;background:var(--bg-input);color:var(--text-dim);border:1px solid var(--border);max-width:60%;';
+  const opts=[]; const na=getNextARace(); const td=today();
+  if(na) opts.push(['a','To '+String(na.name||'A race').slice(0,18)+' (next A)']);
+  getRaces().filter(r=>r.date>=td&&(!na||r.date!==na.date)).forEach(r=>opts.push(['r:'+r.date,'To '+String(r.name||'race').slice(0,18)]));
+  [['12','12 weeks'],['26','26 weeks'],['52','52 weeks']].forEach(o=>opts.push(o));
+  opts.forEach(o=>sel.appendChild(el('option',{value:o[0]},o[1])));
+  sel.value=opts.some(o=>o[0]===MACRO_END)?MACRO_END:(opts[0]?opts[0][0]:'26');
+  sel.addEventListener('change',()=>{ MACRO_END=sel.value; try{ localStorage.setItem('utmb_macro_end_v1',MACRO_END); }catch(e){} MACRO_SCROLL=null; render(); });
+  hd.appendChild(sel); card.appendChild(hd);
+  const V=[]; for(let i=lo;i<=hi;i++) V.push(macroVals(i,cw));
+  const maxKm=Math.max.apply(null,V.map(x=>x.km).concat([100]));
+  const step=32, bw=26, padL=30, padR=14, top=52, barH=120, base=top+barH;
+  const W=padL+n*step+padR, H=base+54;
+  const NS='http://www.w3.org/2000/svg';
+  const mk=(tag,at,txt)=>{ const e=document.createElementNS(NS,tag); Object.keys(at||{}).forEach(k=>e.setAttribute(k,at[k])); if(txt!=null) e.textContent=txt; return e; };
+  const svg=mk('svg',{width:W,height:H,viewBox:'0 0 '+W+' '+H,role:'img','aria-label':'Weekly volume plan by week type'});
+  svg.style.display='block';
+  const sc=barH/maxKm, gmax=Math.floor(maxKm/40)*40;
+  for(let g=0;g<=gmax;g+=40){ const y=base-g*sc;
+    svg.appendChild(mk('line',{x1:padL-4,x2:W-padR,y1:y,y2:y,stroke:'var(--border)','stroke-width':'1'}));
+    svg.appendChild(mk('text',{x:padL-8,y:y+3,'text-anchor':'end','font-size':'8',fill:'var(--text-mute)'},String(g))); }
+  const races=getRaces();
+  V.forEach((v,k)=>{
+    const i=lo+k, x=padL+k*step, bh=Math.max(v.hasData?2:0,v.km*sc), y=base-bh, col=v.type?(WTC[v.type]||'#888'):null;
+    const g=mk('g',{style:'cursor:pointer'});
+    g.appendChild(mk('rect',{x:x-3,y:top-10,width:step-0,height:barH+64,fill:'transparent'}));
+    if(v.hasData||v.type){
+      g.appendChild(mk('rect',{x:x,y:y,width:bw,height:bh,rx:3,fill:col||'none',stroke:col?'none':'var(--border-btn)','stroke-dasharray':col?'':'3 2','fill-opacity':v.past?'1':'0.6'}));
+      if(v.cur&&v.logged.km>0&&col){ const lh=Math.min(bh,v.logged.km*sc); g.appendChild(mk('rect',{x:x,y:base-lh,width:bw,height:lh,rx:3,fill:col,'fill-opacity':'1'})); }
+    } else g.appendChild(mk('rect',{x:x,y:base-10,width:bw,height:10,rx:3,fill:'none',stroke:'var(--border-btn)','stroke-dasharray':'3 2'}));
+    g.appendChild(mk('text',{x:x+bw/2,y:y-15,'text-anchor':'middle','font-size':'11','font-weight':'700',fill:col||'var(--text-mute)'},v.type?MACRO_LET[v.type]:'?'));
+    if(v.hasData) g.appendChild(mk('text',{x:x+bw/2,y:y-4,'text-anchor':'middle','font-size':'9',fill:'var(--text-dim)'},String(Math.round(v.km))));
+    const wd=weekDates(i); const dd=wd.mon.getDate(), first=(k===0||wd.mon.getDate()<=7);
+    g.appendChild(mk('text',{x:x+bw/2,y:base+12,'text-anchor':'middle','font-size':'9',fill:v.cur?'#b8ff4f':'var(--text-dim)','font-weight':v.cur?'700':'400'},String(dd)));
+    if(first) g.appendChild(mk('text',{x:x+bw/2,y:base+23,'text-anchor':'middle','font-size':'8',fill:'var(--text-mute)'},wd.mon.toLocaleDateString('en-AU',{month:'short'})));
+    if(v.vert>0) g.appendChild(mk('text',{x:x+bw/2,y:base+37,'text-anchor':'middle','font-size':'8',fill:'var(--text-mute)'},(Math.round(v.vert/100)/10).toFixed(1)));
+    if(v.cur) g.appendChild(mk('text',{x:x+bw/2,y:base+49,'text-anchor':'middle','font-size':'7.5',fill:'#b8ff4f','letter-spacing':'0.5'},'NOW'));
+    g.addEventListener('click',()=>showWeekSheet(i));
+    svg.appendChild(g);
+  });
+  svg.appendChild(mk('text',{x:padL-8,y:base+37,'text-anchor':'end','font-size':'7.5',fill:'var(--text-mute)'},'m k'));
+  let stag=0;
+  races.forEach(r=>{ const wi=weekIdxOfDate(r.date); if(wi<lo||wi>hi) return; const k=wi-lo, x=padL+k*step+bw/2, v=V[k];
+    const pr=r.prio||guessPrio(r); const by=base-Math.max(2,v.km*sc)-30, ly=top-26+(stag%2)*12; stag++;
+    svg.appendChild(mk('line',{x1:x,x2:x,y1:ly+3,y2:by,stroke:'#fd79a8','stroke-width':'1','stroke-dasharray':'3 3'}));
+    svg.appendChild(mk('text',{x:Math.min(x,W-padR-4),y:ly,'text-anchor':x>W-70?'end':'middle','font-size':'9',fill:'#fd79a8','font-weight':'700'},pr+' '+String(r.name||'Race').slice(0,14))); });
+  const sw=div({style:{overflowX:'auto',overflowY:'hidden',WebkitOverflowScrolling:'touch',margin:'0 -4px',paddingBottom:'2px'}});
+  sw.appendChild(svg);
+  sw.addEventListener('scroll',()=>{ MACRO_SCROLL=sw.scrollLeft; });
+  card.appendChild(sw);
+  setTimeout(()=>{ try{ sw.scrollLeft=MACRO_SCROLL!=null?MACRO_SCROLL:0; }catch(e){} },0);
+  card.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'6px',lineHeight:'1.6'}},
+    'B build \u00b7 P peak \u00b7 S sharpen \u00b7 T taper \u00b7 X race \u00b7 D deload \u00b7 R recovery \u00b7 ? no type yet. Numbers are weekly km, then climb in thousands of metres. Solid = done, light = planned. Tap a week to edit. Swipe along for later weeks.'));
+  // checks
+  const warns=[];
+  for(let k=0;k<n;k++){ const i=lo+k, v=V[k]; if(i<cw||!v.type) continue;
+    const p=k>0?V[k-1]:null;
+    if(p&&p.type&&(v.type==='BUILD'||v.type==='PEAK')&&(p.type==='BUILD'||p.type==='PEAK'||p.type==='SHARPEN')&&p.km>0&&v.km>p.km*1.15)
+      warns.push('Week of '+fmtDate(weekDates(i).mon)+': '+Math.round((v.km/p.km-1)*100)+'% more km than the week before'); }
+  races.filter(r=>(r.prio||guessPrio(r))==='A').forEach(r=>{ const wi=weekIdxOfDate(r.date); if(wi<lo||wi>hi||wi<cw) return; const v=V[wi-lo];
+    if(v.type!=='RACE') warns.push(String(r.name||'A race')+' week ('+fmtDate(weekDates(wi).mon)+') is '+(v.type||'untyped')+', not RACE'); });
+  const nUn=V.filter((v,k)=>lo+k>=cw&&!v.type).length;
+  if(nUn) warns.push(nUn+' week'+(nUn===1?'':'s')+' with no type yet');
+  if(warns.length){
+    const wb=div({style:{marginTop:'8px',padding:'8px',border:'1px solid #ff9f43',borderRadius:'6px',fontSize:'9.5px',color:'#ff9f43',lineHeight:'1.5'}});
+    wb.appendChild(div({style:{letterSpacing:'0.1em',marginBottom:'3px'}},'CHECK'));
+    warns.slice(0,8).forEach(x=>wb.appendChild(div({},'\u2022 '+x))); if(warns.length>8) wb.appendChild(div({},'+ '+(warns.length-8)+' more'));
+    card.appendChild(wb);
+  }
+  // 4-week blocks from now
+  const blocks=[]; for(let i=Math.max(lo,cw);i<=hi;i+=4){ let km=0,vert=0,hrs=0,c=0; for(let j=i;j<Math.min(hi+1,i+4);j++){ const v=V[j-lo]; km+=v.km; vert+=v.vert; hrs+=v.hrs; c++; } blocks.push({i:i,c:c,km:km,vert:vert,hrs:hrs}); }
+  if(blocks.length){
+    const gr=div({style:{display:'grid',gridTemplateColumns:'1.6fr 0.8fr 0.9fr 0.7fr',columnGap:'6px',marginTop:'10px'}});
+    const h1=(t,r)=>div({style:{fontSize:'8px',letterSpacing:'0.12em',color:'var(--text-mute)',textAlign:r?'right':'left',paddingBottom:'4px',borderBottom:'1px solid var(--border)'}},t);
+    gr.appendChild(h1('4-WEEK BLOCK')); gr.appendChild(h1('KM',1)); gr.appendChild(h1('VERT M',1)); gr.appendChild(h1('TIME',1));
+    blocks.forEach(b=>{ const e=weekDates(Math.min(hi,b.i+b.c-1)).sun; const pd={padding:'5px 0'};
+      gr.appendChild(div({style:Object.assign({fontSize:'10.5px',color:'var(--text-dim)'},pd)},fmtDate(weekDates(b.i).mon)+' - '+fmtDate(e)+(b.c<4?' ('+b.c+'w)':'')));
+      [Math.round(b.km).toLocaleString('en-AU'),Math.round(b.vert).toLocaleString('en-AU'),fmtHrs(b.hrs)].forEach(t=>gr.appendChild(div({style:Object.assign({fontSize:'11.5px',textAlign:'right',fontVariantNumeric:'tabular-nums',color:'var(--text)'},pd)},t))); });
+    card.appendChild(gr);
+  }
+  return card;
+}
 function renderSeason(){
   const wrap=div({});
   const nextA=getNextARace(), lastA=getLastARace();
   const td=today();
   const cw=curWeek()-1;
   wrap.appendChild(buildBlockProgress());
+  wrap.appendChild(buildMacroCard());
 
   // races (editable here)
   wrap.appendChild(buildRacesCard());
