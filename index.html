@@ -2131,6 +2131,21 @@ function linkedMetrics(m,o){
 }
 
 // ---- week builder ----
+function showWeekNote(wIdx){
+  const t=TARGETS[wIdx]||{}, wd=weekDates(wIdx);
+  coachSheet('Week note',(sheet,close)=>{
+    sheet.appendChild(div({style:{fontSize:'10px',color:'var(--text-mute)',marginTop:'-6px',marginBottom:'10px'}},fmtDate(wd.mon)+' - '+fmtDate(wd.sun)));
+    const ta=el('textarea',{class:'inp',rows:'5',placeholder:'Anything to remember about this week'}); ta.value=t.note||'';
+    sheet.appendChild(ta);
+    const row=div({style:{display:'flex',gap:'8px',marginTop:'12px'}});
+    row.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:close},'Cancel'));
+    row.appendChild(btn({class:'btn',style:{flex:'2'},onclick:()=>{
+      const v=ta.value.trim().slice(0,300); const nt=Object.assign({},TARGETS[wIdx]||{week:wIdx+1});
+      if(v) nt.note=v; else delete nt.note;
+      TARGETS[wIdx]=nt; S.set(SK.targets,TARGETS); close(); render(); }},'Save note'));
+    sheet.appendChild(row);
+  });
+}
 function showWeekBuilder(wIdx){
   const plan=getPlan();
   const wd=weekDates(wIdx);
@@ -2966,7 +2981,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r59';
+const APP_BUILD='29 Nov r60';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -4707,14 +4722,21 @@ function renderPlan(){
       const rv=weekReview(wIdx);
       bw.appendChild(btn({style:Object.assign({},bst,{color:(rv&&!rv.skipped)?'#00c875':'#b8ff4f'}),onclick:e=>{e.stopPropagation();showWeekReviewSheet(wIdx);}},(rv&&!rv.skipped)?'REVIEWED':'REVIEW'));
     }
-    bw.appendChild(btn({style:bst,onclick:e=>{e.stopPropagation();showWeekSheet(wIdx);}},'EDIT'));
+    bw.appendChild(btn({style:bst,onclick:e=>{e.stopPropagation();showWeekNote(wIdx);}},'NOTE'));
     top.appendChild(bw);
     row.appendChild(top);
-    if(canBuild&&!weekHasSessions(wIdx)){
+    const unplanned=!weekHasSessions(wIdx);
+    if(target&&target.note) row.appendChild(div({style:{fontSize:'10px',color:'var(--text-dim)',lineHeight:'1.5',margin:'0 2px 6px',whiteSpace:'pre-wrap'},onclick:e=>{e.stopPropagation();showWeekNote(wIdx);}},target.note));
+    if(canBuild&&unplanned){
       row.appendChild(btn({style:{width:'100%',padding:'8px',marginBottom:'6px',borderRadius:'6px',background:'transparent',border:'1px dashed var(--border-btn)',color:'#b8ff4f',fontSize:'10px',letterSpacing:'0.08em'},
         onclick:e=>{e.stopPropagation();showWeekBuilder(wIdx);}},'+ PLAN THIS WEEK'));
     }
 
+    if(unplanned&&canBuild){
+      const tset=!!target&&!isStockValues(target)&&(parseFloat(target.km)>0||parseFloat(target.vert)>0||parseFloat(target.hrs)>0);
+      if(tset) row.appendChild(div({style:{fontSize:'9.5px',color:'var(--text-dim)',margin:'2px 2px 0'}},'TARGET '+Math.round(parseFloat(target.km)||0)+'km '+calN(parseFloat(target.vert)||0)+'m '+calHm(parseFloat(target.hrs)||0)));
+      wrap.appendChild(row); return;
+    }
     const grid=div({style:{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:'3px'}});
     let logKm=0,logV=0,logH=0,plKm=0,plV=0,plH=0;
     let expandedIdx=null;
