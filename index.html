@@ -2948,7 +2948,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r57';
+const APP_BUILD='29 Nov r58';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -4282,11 +4282,21 @@ function buildMacroCard(){
     svg.appendChild(g);
   });
   svg.appendChild(mk('text',{x:padL-8,y:base+37,'text-anchor':'end','font-size':'7.5',fill:'var(--text-mute)'},'m k'));
-  let stag=0;
+  const HIGH_Y=14, LOW_Y=28, used={0:[],1:[]}; let race_alt=0;
   races.forEach(r=>{ const wi=weekIdxOfDate(r.date); if(wi<lo||wi>hi) return; const k=wi-lo, x=padL+k*step+bw/2, v=V[k];
-    const pr=r.prio||guessPrio(r); const by=base-Math.max(2,v.km*sc)-30, ly=top-26+(stag%2)*12; stag++;
+    const pr=r.prio||guessPrio(r), txt=pr+' '+String(r.name||'Race'), w=txt.length*6.1+4;
+    let x0=x-w/2, x1=x+w/2, anc='middle', tx=x;
+    if(x1>W-4){ anc='end'; tx=W-4; x0=tx-w; x1=tx; } else if(x0<2){ anc='start'; tx=2; x0=2; x1=2+w; }
+    // does the low row clash with a bar's type letter / km number under this label?
+    let clash=false; for(let j=0;j<n;j++){ const bx=padL+j*step; if(bx+bw<x0||bx>x1) continue; const bh=Math.max(V[j].hasData?2:0,V[j].km*sc); if(base-bh-26<LOW_Y+12) clash=true; }
+    const free=row=>!used[row].some(u=>x0<u[1]+4&&x1>u[0]-4);
+    let row=(race_alt++%2===0)?0:1; // alternate high, low
+    if(row===1&&clash) row=0;
+    if(!free(row)&&free(1-row)&&!(1-row===1&&clash)) row=1-row;
+    used[row].push([x0,x1]);
+    const ly=row===0?HIGH_Y:LOW_Y, by=base-Math.max(2,v.km*sc)-30;
     svg.appendChild(mk('line',{x1:x,x2:x,y1:ly+3,y2:by,stroke:'#fd79a8','stroke-width':'1','stroke-dasharray':'3 3'}));
-    svg.appendChild(mk('text',{x:Math.min(x,W-padR-4),y:ly,'text-anchor':x>W-70?'end':'middle','font-size':'9',fill:'#fd79a8','font-weight':'700'},pr+' '+String(r.name||'Race').slice(0,14))); });
+    svg.appendChild(mk('text',{x:tx,y:ly,'text-anchor':anc,'font-size':'9',fill:'#fd79a8','font-weight':'700'},txt)); });
   const sw=div({style:{overflowX:'auto',overflowY:'hidden',WebkitOverflowScrolling:'touch',margin:'0 -4px',paddingBottom:'2px'}});
   sw.appendChild(svg);
   sw.addEventListener('scroll',()=>{ MACRO_SCROLL=sw.scrollLeft; });
