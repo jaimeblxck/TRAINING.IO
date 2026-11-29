@@ -2201,6 +2201,19 @@ function showWeekBuilder(wIdx){
   if(hint) sheet.appendChild(div({style:{fontSize:'9.5px',color:'var(--text-mute)',marginBottom:'10px',lineHeight:'1.4'}},hint));
   else sheet.appendChild(div({style:{height:'8px'}}));
 
+  // week targets (same numbers as the macro chart on the Season tab)
+  const tgSet=!isStockValues(t)&&(parseFloat(t.km)>0||parseFloat(t.vert)>0||parseFloat(t.hrs)>0);
+  form.tg={km:tgSet&&parseFloat(t.km)>0?String(Math.round(t.km)):'',vert:tgSet&&parseFloat(t.vert)>0?String(Math.round(t.vert)):'',hrs:tgSet&&parseFloat(t.hrs)>0?String(Math.round(t.hrs*10)/10):''};
+  sheet.appendChild(lbl('Week target (shared with the macro chart)'));
+  const tgRow=div({style:{display:'grid',gridTemplateColumns:'repeat(3,1fr)',gap:'8px',marginBottom:'4px'}});
+  [['km','km'],['vert','m climb'],['hrs','hours']].forEach(f=>{
+    const i=inp({type:'text',class:'inp',inputmode:'decimal',value:form.tg[f[0]],placeholder:f[1],style:{width:'100%',boxSizing:'border-box',padding:'7px'}});
+    i.addEventListener('input',()=>{ form.tg[f[0]]=i.value; updateTotals(); });
+    tgRow.appendChild(div({},[i,div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'2px'}},f[1])]));
+  });
+  sheet.appendChild(tgRow);
+  sheet.appendChild(div({style:{fontSize:'9.5px',color:'var(--text-mute)',marginBottom:'10px',lineHeight:'1.4'}},'Leave blank to use the total of the sessions below. The footer compares the two.'));
+
   // source selector
   sheet.appendChild(lbl('Start from'));
   const segHost=div({style:{display:'flex',border:'1px solid var(--border-btn)',borderRadius:'8px',overflow:'hidden',marginBottom:'10px'}});
@@ -2235,9 +2248,12 @@ function showWeekBuilder(wIdx){
   function updateTotals(){
     const T=totals();
     totL.innerHTML='';
-    totL.appendChild(div({style:{fontSize:'8.5px',letterSpacing:'0.12em',color:'var(--text-mute)'}},'WEEK TARGET \u00b7 FROM SESSIONS'));
+    const tgK=parseFloat(form.tg.km)||0, tgV=parseFloat(form.tg.vert)||0, tgH=parseFloat(form.tg.hrs)||0, hasTg=tgK>0||tgV>0||tgH>0;
+    totL.appendChild(div({style:{fontSize:'8.5px',letterSpacing:'0.12em',color:'var(--text-mute)'}},hasTg?'SESSIONS ADD UP TO':'WEEK TARGET \u00b7 FROM SESSIONS'));
     totL.appendChild(div({style:{fontFamily:"'Bebas Neue',cursive",fontSize:'17px',letterSpacing:'0.02em',whiteSpace:'nowrap'}},
       Math.round(T.km)+'km \u00b7 '+calN(T.vert)+'m \u00b7 '+calHm(T.hrs).replace('h','')));
+    if(hasTg){ const dk=tgK>0?Math.round(T.km-tgK):0, off=tgK>0&&Math.abs(T.km-tgK)>Math.max(3,tgK*0.05);
+      totL.appendChild(div({style:{fontSize:'9px',marginTop:'1px',color:off?'#ff9f43':'#00c875'}},'target '+(tgK?Math.round(tgK)+'km':'')+(tgV?' \u00b7 '+calN(tgV)+'m':'')+(tgH?' \u00b7 '+tgH+'h':'')+(tgK?(dk===0?' \u00b7 on target':' \u00b7 '+(dk>0?'+':'')+dk+'km'):''))); }
     totR.innerHTML='';
     const prev=[]; for(let i=Math.max(0,wIdx-4);i<wIdx;i++){ const k=refKm(i); if(k>0) prev.push(k); }
     const last=wIdx>0?refKm(wIdx-1):0;
@@ -2496,8 +2512,10 @@ function showWeekBuilder(wIdx){
       saveDayActivities(wIdx,d,acts);
       if(!acts.length){ delete RUNS['w'+wIdx+'-d'+d]; S.set(SK.runs,RUNS); }
     }
+    const gK=parseFloat(form.tg.km)||0, gV=parseFloat(form.tg.vert)||0, gH=parseFloat(form.tg.hrs)||0, hasTg=gK>0||gV>0||gH>0;
     const nt=Object.assign({},TARGETS[wIdx]||{week:wIdx+1},{type:form.type,
-      km:Math.round(T.km),vert:Math.round(T.vert),hrs:Math.round(T.hrs*10)/10,manual:true,set:true});
+      km:hasTg?Math.round(gK):Math.round(T.km),vert:hasTg?Math.round(gV):Math.round(T.vert),hrs:hasTg?Math.round(gH*10)/10:Math.round(T.hrs*10)/10,manual:true,set:true});
+    if(hasTg) nt.macro=true;
     delete nt.auto;
     TARGETS[wIdx]=nt; S.set(SK.targets,TARGETS);
     overlay.remove(); EDIT_WEEK=wIdx+1; EXPANDED_DAY=null; CAL_SCROLL=false; render();
@@ -2948,7 +2966,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r58';
+const APP_BUILD='29 Nov r59';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -4220,6 +4238,17 @@ function buildRacesCard(onAfter){
 let MACRO_END=(function(){ try{ return localStorage.getItem('utmb_macro_end_v1')||'a'; }catch(e){ return 'a'; } })();
 let MACRO_SCROLL=null;
 const MACRO_LET={BUILD:'B',PEAK:'P',SHARPEN:'S',TAPER:'T',RACE:'X',DELOAD:'D',RECOVERY:'R'};
+function showMacroKey(){
+  coachSheet('Week types',(sheet,close)=>{
+    const D={BUILD:'Progressive volume and climbing',PEAK:'Biggest, most race-specific weeks',SHARPEN:'Lower volume, intensity kept',TAPER:'Freshening up before a race',RACE:'Race week',DELOAD:'Planned absorb week',RECOVERY:'Easy week after a big effort'};
+    WEEK_TYPES.forEach(t=>{ const c=WTC[t]||'#888';
+      sheet.appendChild(div({style:{display:'flex',alignItems:'center',gap:'10px',padding:'6px 0',borderBottom:'1px solid var(--border)'}},[
+        span({style:{width:'22px',height:'22px',borderRadius:'5px',background:c,color:'#0a0a16',fontWeight:'700',fontSize:'12px',display:'flex',alignItems:'center',justifyContent:'center'}},MACRO_LET[t]),
+        div({},[div({style:{fontSize:'11px',color:'var(--text)'}},t),div({style:{fontSize:'9.5px',color:'var(--text-mute)'}},D[t])])])); });
+    sheet.appendChild(div({style:{fontSize:'9.5px',color:'var(--text-mute)',lineHeight:'1.6',margin:'10px 0 12px'}},'? means no type yet. Solid bars are done, light bars are planned. Numbers on each bar are weekly km, then climb in thousands of metres below.'));
+    sheet.appendChild(btn({class:'btn-ghost',style:{width:'100%'},onclick:close},'Close'));
+  });
+}
 function macroRange(){
   const nW=getPlan().length, cw=curWeek()-1; let lo=Math.max(0,cw-4), hi=cw+25; const e=MACRO_END;
   if(e==='a'){ const a=getNextARace(); if(a) hi=Math.max(weekIdxOfDate(a.date),cw+3); }
@@ -4302,13 +4331,16 @@ function buildMacroCard(){
   sw.addEventListener('scroll',()=>{ MACRO_SCROLL=sw.scrollLeft; });
   card.appendChild(sw);
   setTimeout(()=>{ try{ sw.scrollLeft=MACRO_SCROLL!=null?MACRO_SCROLL:0; }catch(e){} },0);
-  card.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'6px',lineHeight:'1.6'}},
-    'B build \u00b7 P peak \u00b7 S sharpen \u00b7 T taper \u00b7 X race \u00b7 D deload \u00b7 R recovery \u00b7 ? no type yet. Numbers are weekly km, then climb in thousands of metres. Solid = done, light = planned. Tap a week to edit. Swipe along for later weeks.'));
+  (function(){ const r=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:'6px'}});
+    r.appendChild(span({style:{fontSize:'9px',color:'var(--text-mute)'}},'Tap a week to edit'));
+    r.appendChild(btn({style:{fontSize:'8.5px',letterSpacing:'0.12em',padding:'3px 10px',borderRadius:'10px',background:'var(--bg-btn)',border:'1px solid var(--border-btn)',color:'var(--text-dim)'},onclick:()=>showMacroKey()},'KEY'));
+    card.appendChild(r); })();
   // checks
   const warns=[];
   for(let k=0;k<n;k++){ const i=lo+k, v=V[k]; if(i<cw||!v.type) continue;
     const p=k>0?V[k-1]:null;
-    if(p&&p.type&&(v.type==='BUILD'||v.type==='PEAK')&&(p.type==='BUILD'||p.type==='PEAK'||p.type==='SHARPEN')&&p.km>0&&v.km>p.km*1.15)
+    const pp=k>1?V[k-2]:null, downWeek=!!(pp&&pp.km>0&&p&&p.km<pp.km*0.9);
+    if(p&&p.type&&!downWeek&&(v.type==='BUILD'||v.type==='PEAK')&&(p.type==='BUILD'||p.type==='PEAK'||p.type==='SHARPEN')&&p.km>0&&v.km>p.km*1.15)
       warns.push('Week of '+fmtDate(weekDates(i).mon)+': '+Math.round((v.km/p.km-1)*100)+'% more km than the week before'); }
   races.filter(r=>(r.prio||guessPrio(r))==='A').forEach(r=>{ const wi=weekIdxOfDate(r.date); if(wi<lo||wi>hi||wi<cw) return; const v=V[wi-lo];
     if(v.type!=='RACE') warns.push(String(r.name||'A race')+' week ('+fmtDate(weekDates(wi).mon)+') is '+(v.type||'untyped')+', not RACE'); });
@@ -4532,7 +4564,7 @@ function calHm(h){
 }
 function calN(v){ return Math.round(v).toLocaleString('en-US'); }
 
-let PLAN_VIEW=(function(){ try{ return localStorage.getItem('utmb_planview_v1')==='weeks'?'weeks':'sessions'; }catch(e){ return 'sessions'; } })();
+let PLAN_VIEW='sessions';
 let WK_RANGE=null;
 let ANCHOR_WEEK=null;
 function topVisibleWeek(){
@@ -4641,22 +4673,12 @@ function renderPlan(){
   const hdr=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',margin:'0 0 8px',padding:'6px 2px',position:'sticky',top:'0',zIndex:'5',background:'var(--bg)'}});
   hdr.appendChild(span({style:{fontSize:'10px',letterSpacing:'0.14em',color:'var(--text-mute)'}},'CALENDAR'));
   const hgrp=div({style:{display:'flex',gap:'6px',alignItems:'center'}});
-  (function(){ const tg=div({style:{display:'flex',border:'1px solid var(--border-btn)',borderRadius:'6px',overflow:'hidden'}});
-    [['weeks','WEEKS'],['sessions','SESSIONS']].forEach(p=>{ const on=PLAN_VIEW===p[0];
-      tg.appendChild(btn({'aria-pressed':on?'true':'false',style:{fontSize:'8.5px',padding:'3px 7px',letterSpacing:'0.04em',border:'none',borderRadius:'0',background:on?'#b8ff4f':'var(--bg-btn)',color:on?'#0a0a16':'var(--text-dim)',fontWeight:on?'700':'400'},onclick:()=>{ if(!on) setPlanView(p[0]); }},p[1])); });
-    hgrp.appendChild(tg); })();
   hgrp.appendChild(btn({style:{fontSize:'9px',padding:'3px 9px',borderRadius:'6px',background:'var(--bg-btn)',border:'1px solid var(--border-btn)',color:'var(--text-dim)'},
     onclick:()=>showCoachHub()},'COACH'));
   hgrp.appendChild(btn({style:{fontSize:'9px',padding:'3px 9px',borderRadius:'6px',background:'var(--bg-btn)',border:'1px solid var(--border-btn)',color:'#b8ff4f'},
     onclick:()=>{EDIT_WEEK=cw;EXPANDED_DAY=null;CAL_SCROLL=true;CAL_RANGE=null;WK_RANGE=null;render();}},'TODAY'));
   hdr.appendChild(hgrp);
   wrap.appendChild(hdr);
-  if(PLAN_VIEW==='weeks'){
-    wrap.appendChild(buildWeeksView());
-    if(CAL_SCROLL){ CAL_SCROLL=false; setTimeout(()=>{ try{ const f=document.getElementById('cal-focus'); if(f&&f.scrollIntoView) f.scrollIntoView({block:'start'}); }catch(e){} },30); }
-    doAnchorScroll();
-    return wrap;
-  }
   const dow=div({style:{display:'grid',gridTemplateColumns:'repeat(7,1fr)',gap:'3px',paddingLeft:'5px',marginBottom:'4px'}});
   ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'].forEach(d=>dow.appendChild(div({style:{textAlign:'center',fontSize:'9px',color:'var(--text-mute)'}},d)));
   if(rg.lo>0){
