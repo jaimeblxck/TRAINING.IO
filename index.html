@@ -3180,7 +3180,8 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='2 Dec r68';
+const APP_BUILD='2 Dec r69';
+let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -4243,8 +4244,16 @@ function buildWeekCard(){
       const chip=div({style:{display:'flex',alignItems:'center',justifyContent:'center',gap:'2px',fontSize:'8.5px',fontWeight:'700',width:'92%',borderRadius:'4px',padding:'1px 0',
         border:'1px '+(missed?'dashed #ff6b6b':'solid '+c),background:a.completed?c:'transparent',color:a.completed?'#0a0a16':(missed?'#ff6b6b':c)}});
       chip.appendChild(typeIcon(t,8)); if(e.km>0) chip.appendChild(span({},String(Math.round(e.km)))); cell.appendChild(chip);});
+    if(TODAY_EXP===x.i){ cell.style.borderColor='var(--text-dim)'; cell.style.background='var(--bg-elev)'; }
+    col.style.cursor='pointer'; col.style.webkitTapHighlightColor='transparent';
+    col.onclick=()=>{ TODAY_EXP=(TODAY_EXP===x.i)?null:x.i; render(); };
     col.appendChild(cell); g.appendChild(col);});
   card.appendChild(g);
+  if(TODAY_EXP!==null){
+    const ss=getSession(wIdx,TODAY_EXP);
+    card.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.12em',color:'var(--text-mute)',margin:'0 0 6px'}},(ss.day+' '+fmtDate(slotDateObj(wIdx,ss.day))).toUpperCase()));
+    card.appendChild(buildDayPanel(wIdx,TODAY_EXP));
+  }
   const bar=(label,done,plan,unit,c,tick)=>{
     const r=div({style:{display:'grid',gridTemplateColumns:'34px 1fr auto',alignItems:'center',gap:'8px',marginBottom:'7px'}});
     r.appendChild(span({style:{fontSize:'8.5px',letterSpacing:'0.1em',color:'var(--text-mute)'}},label));
