@@ -1592,7 +1592,9 @@ function renderToday(){
   const saveBtn=btn({class:'btn',onclick:()=>{
     const {combined,effRPE}=computeScores();
     const dec=combined!=null?getDecision(combined):null;
+    const prevE=LOG[td]||{};
     const entry={hrv,rhr,sleep,legs,mood,rpe:effRPE!=null?String(effRPE):'',note,decision:dec?.label,ts:Date.now()};
+    if(prevE.icuHrv!=null) entry.icuHrv=prevE.icuHrv; if(prevE.icuRhr!=null) entry.icuRhr=prevE.icuRhr;
     LOG[td]=entry; S.set(SK.log,LOG);
     collapsed=true; applyCollapse();
   }},'LOG TODAY');
@@ -2970,7 +2972,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='29 Nov r64';
+const APP_BUILD='2 Dec r65';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
@@ -6137,6 +6139,52 @@ function exportLoggedCsv(){
   download(rows.join('\n'),'training-block-logged.csv','text/csv');
   return true;
 }
+
+// ============================================================
+// INTERVALS.ICU WELLNESS SYNC (HRV + resting HR)
+// The API key is kept in its own storage key and is never part of backups.
+// ============================================================
+const ICU_KEY_STORE='utmb_icu_key_v1';
+let ICU_LAST={t:0,msg:'',n:0};
+function icuKey(){ try{ return localStorage.getItem(ICU_KEY_STORE)||''; }catch(e){ return ''; } }
+function icuId(){ return (CFG.icuId||'').trim(); }
+function icuConfigured(){ return !!(icuId()&&icuKey()); }
+function icuFetchWellness(oldest,newest){
+  const id=icuId(); const url='https://intervals.icu/api/v1/athlete/'+encodeURIComponent(id)+'/wellness?oldest='+oldest+'&newest='+newest;
+  return fetch(url,{headers:{'Authorization':'Basic '+btoa('API_KEY:'+icuKey()),'Accept':'application/json'}}).then(r=>{
+    if(r.status===401||r.status===403) throw new Error('intervals.icu rejected the key or athlete ID ('+r.status+').');
+    if(!r.ok) throw new Error('intervals.icu returned '+r.status+'.');
+    return r.json();
+  });
+}
+// Fills HRV/RHR from intervals.icu. Values you typed yourself are never overwritten.
+function icuSync(days){
+  const td=today(); const from=dAdd(td,-(Math.max(1,days||7)-1));
+  return icuFetchWellness(from,td).then(rows=>{
+    if(!Array.isArray(rows)) throw new Error('Unexpected response from intervals.icu.');
+    let n=0, seen=0;
+    rows.forEach(w=>{
+      const ds=w.id; if(!ds||!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return;
+      const hrv=(w.hrv!=null&&w.hrv>0)?String(Math.round(w.hrv)):'';
+      const rhr=(w.restingHR!=null&&w.restingHR>0)?String(Math.round(w.restingHR)):'';
+      if(!hrv&&!rhr) return; seen++;
+      const e=LOG[ds]||{hrv:'',rhr:'',sleep:'',legs:'',mood:'',rpe:'',note:''};
+      let ch=false;
+      if(hrv&&(!e.hrv||String(e.hrv)===String(e.icuHrv||''))){ if(String(e.hrv)!==hrv){ e.hrv=hrv; ch=true; } e.icuHrv=hrv; }
+      if(rhr&&(!e.rhr||String(e.rhr)===String(e.icuRhr||''))){ if(String(e.rhr)!==rhr){ e.rhr=rhr; ch=true; } e.icuRhr=rhr; }
+      if(ch){ if(!e.ts) e.ts=Date.now(); LOG[ds]=e; n++; }
+    });
+    if(n) S.set(SK.log,LOG);
+    ICU_LAST={t:Date.now(),msg:'Synced '+seen+' day'+(seen===1?'':'s')+' with data, '+n+' updated.',n:n};
+    return {n:n,seen:seen,rows:rows};
+  });
+}
+function icuAuto(force){
+  if(!icuConfigured()) return;
+  if(!force&&Date.now()-ICU_LAST.t<20*60*1000) return;
+  ICU_LAST.t=Date.now();
+  icuSync(7).then(r=>{ if(r.n&&(ACTIVE_TAB==='today')) render(); }).catch(e=>{ ICU_LAST.msg='Sync failed: '+e.message; });
+}
 function renderSettings(){
   const wrap=div({});
   const cards={};
@@ -6212,6 +6260,38 @@ function renderSettings(){
   cfgCard.appendChild(savCfgBtn);
 
   cards.cfg=cfgCard;
+
+  // -- intervals.icu sync -------------------------------------
+  const icuCard=card([],{marginBottom:'16px',display:'flex',flexDirection:'column',gap:'10px'});
+  icuCard.appendChild(div({class:'section-title'},'intervals.icu sync'));
+  icuCard.appendChild(div({style:{fontSize:'10px',color:'var(--text-dim)',lineHeight:'1.6'}},'Fills overnight HRV and resting HR each day from your intervals.icu wellness data (e.g. from Garmin). Anything you type yourself is kept. The API key stays on this device and is not included in backups.'));
+  const icuIdI=inp({class:'inp',type:'text',value:CFG.icuId||'',placeholder:'Athlete ID, e.g. i12345'});
+  const icuKeyI=inp({class:'inp',type:'password',value:icuKey(),placeholder:'API key (intervals.icu, Settings, Developer Settings)'});
+  icuIdI.setAttribute('autocapitalize','off'); icuIdI.setAttribute('autocomplete','off'); icuKeyI.setAttribute('autocomplete','off');
+  icuCard.appendChild(div({},[lbl('Athlete ID'),icuIdI]));
+  icuCard.appendChild(div({},[lbl('API key'),icuKeyI]));
+  const icuMsg=div({style:{fontSize:'10px',color:'var(--text-dim)',lineHeight:'1.6',minHeight:'14px',whiteSpace:'pre-wrap'}},ICU_LAST.msg||(icuConfigured()?'Connected.':''));
+  const icuRow=div({style:{display:'flex',gap:'8px'}});
+  const showErr=e=>{ icuMsg.style.color='#ff6b6b'; icuMsg.textContent=(e&&e.message&&e.message.indexOf('intervals.icu')===0)?e.message:'Could not reach intervals.icu from the app ('+((e&&e.message)||'network')+'). Check your connection; if it persists the browser may be blocking the request.'; };
+  const saveIcu=()=>{ CFG.icuId=icuIdI.value.trim(); S.set(SK.cfg,CFG); try{ localStorage.setItem(ICU_KEY_STORE,icuKeyI.value.trim()); }catch(e){} };
+  icuRow.appendChild(btn({class:'btn',style:{flex:'2'},onclick:()=>{
+    saveIcu(); if(!icuConfigured()){ icuMsg.style.color='#ff6b6b'; icuMsg.textContent='Enter both the athlete ID and API key.'; return; }
+    icuMsg.style.color='var(--text-dim)'; icuMsg.textContent='Testing...';
+    icuSync(30).then(r=>{
+      const last=r.rows.filter(w=>w.hrv!=null||w.restingHR!=null).slice(-1)[0];
+      icuMsg.style.color='#00ff87';
+      icuMsg.textContent='Connected. Imported the last 30 days: '+ICU_LAST.msg+(last?'\nLatest: '+last.id+'  HRV '+(last.hrv!=null?last.hrv:'-')+'  RHR '+(last.restingHR!=null?last.restingHR:'-'):'\nNo HRV or RHR found yet. Check wellness sync in intervals.icu.')+'\nFields returned: '+(r.rows[0]?Object.keys(r.rows[0]).filter(k=>r.rows[0][k]!=null).slice(0,14).join(', '):'none');
+    }).catch(showErr);
+  }},'Save and test'));
+  icuRow.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:()=>{
+    saveIcu(); icuMsg.style.color='var(--text-dim)'; icuMsg.textContent='Syncing...';
+    icuSync(7).then(()=>{ icuMsg.style.color='#00ff87'; icuMsg.textContent=ICU_LAST.msg; }).catch(showErr);
+  }},'Sync now'));
+  icuCard.appendChild(icuRow);
+  icuCard.appendChild(icuMsg);
+  if(icuConfigured()) icuCard.appendChild(btn({class:'btn-ghost',style:{fontSize:'10px'},onclick:()=>{ delete CFG.icuId; S.set(SK.cfg,CFG); try{ localStorage.removeItem(ICU_KEY_STORE); }catch(e){} render(); }},'Disconnect'));
+  cards.icu=icuCard;
+
 
 
   // Backup card
@@ -6332,7 +6412,7 @@ function renderSettings(){
   cards.clear=clearPlanBtn;
 
   // Most used first; vitals, year baseline and backup sit at the bottom
-  ['ap','cl','totals','cfg','yb','bk','clear'].forEach(k=>{ if(cards[k]) wrap.appendChild(cards[k]); });
+  ['ap','cl','totals','cfg','icu','yb','bk','clear'].forEach(k=>{ if(cards[k]) wrap.appendChild(cards[k]); });
 
   wrap.appendChild(div({style:{marginTop:'20px',fontSize:'9px',color:'#333',lineHeight:'1.8'}},'All data in browser storage. Export regularly to avoid loss on browser clear.\nSafari: Share > Add to Home Screen for full-screen app.'));
 
@@ -6687,6 +6767,8 @@ async function checkForUpdate(manual){
 // ============================================================
 applyRaceWeekDefaults();
 render();
+setTimeout(()=>icuAuto(true),700);
+document.addEventListener('visibilitychange',()=>{ if(!document.hidden) icuAuto(false); });
 if(isFirstRun()) showOnboarding();
 if(/[?&]u=/.test(location.search)&&window.history&&history.replaceState){ try{ history.replaceState(null,'',location.pathname); }catch(e){} }
 setTimeout(function(){ checkForUpdate(false); },1500);
