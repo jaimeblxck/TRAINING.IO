@@ -1643,6 +1643,175 @@ function renderToday(){
 // ============================================================
 // ACTIVITY MODAL (per-activity log within a day)
 // ============================================================
+
+// ============================================================
+// WORKOUT BUILDER (text workouts for intervals.icu / Garmin)
+// ============================================================
+function woParsePace(t){ const m=/^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(t||'')); return m?(+m[1])*60+(+m[2]):null; }
+function woFmtPace(sec){ sec=Math.round(sec); return Math.floor(sec/60)+':'+('0'+(sec%60)).slice(-2); }
+function woTarget(t){
+  if(!t||t.k==='none') return '';
+  if(t.k==='hr'){ const a=parseInt(t.a), b=parseInt(t.b); if(!(a>0)||!(b>0)) return ''; return Math.min(a,b)+'-'+Math.max(a,b)+'bpm'; }
+  if(t.k==='pace'){ const a=woParsePace(t.a), b=woParsePace(t.b); if(!a||!b) return ''; return woFmtPace(Math.min(a,b))+'-'+woFmtPace(Math.max(a,b))+'/km'; }
+  return '';
+}
+function woDur(v,u){
+  v=parseFloat(v); if(!(v>0)) return '';
+  if(u==='km') return (Math.round(v*100)/100)+'km';
+  if(u==='m') return Math.round(v)+'mtr';
+  return (v===Math.round(v))?(v+'m'):(Math.round(v*60)+'s');
+}
+function woStepLine(st){ const d=woDur(st.v,st.u); if(!d) return ''; const t=woTarget(st.t); return '- '+d+(t?' '+t:''); }
+function woText(wo){
+  const L=[];
+  if(wo.warm&&parseFloat(wo.warm.v)>0){ L.push('Warmup'); L.push(woStepLine({v:wo.warm.v,u:'min',t:wo.warm.t})); L.push(''); }
+  (wo.blocks||[]).forEach((b,i)=>{
+    const w=woStepLine(b.work); if(!w) return;
+    const reps=Math.max(1,parseInt(b.reps)||1);
+    L.push((i===0?'Main set':'Set '+(i+1))+' '+reps+'x'); L.push(w);
+    if(b.rec){ const r=woStepLine(b.rec); if(r) L.push(r); }
+    L.push('');
+  });
+  if(wo.cool&&parseFloat(wo.cool.v)>0){ L.push('Cooldown'); L.push(woStepLine({v:wo.cool.v,u:'min',t:wo.cool.t})); }
+  while(L.length&&L[L.length-1]==='') L.pop();
+  return L.join('\n');
+}
+// Total minutes when every step is time-based, or distance steps carry a pace target. null if unknown.
+function woTotalMin(wo){
+  let sec=0, ok=true;
+  const add=(st,mult)=>{
+    const v=parseFloat(st.v); if(!(v>0)) return;
+    if(st.u==='min'||!st.u){ sec+=v*60*mult; return; }
+    const km=st.u==='km'?v:v/1000;
+    const a=st.t&&st.t.k==='pace'?woParsePace(st.t.a):null, b=st.t&&st.t.k==='pace'?woParsePace(st.t.b):null;
+    if(a&&b){ sec+=km*((a+b)/2)*mult; } else ok=false;
+  };
+  if(wo.warm) add({v:wo.warm.v,u:'min'},1);
+  (wo.blocks||[]).forEach(b=>{ const r=Math.max(1,parseInt(b.reps)||1); add(b.work,r); if(b.rec) add(b.rec,r); });
+  if(wo.cool) add({v:wo.cool.v,u:'min'},1);
+  return ok?Math.round(sec/60):null;
+}
+function woBlank(){ return {warm:{v:15,t:{k:'none'}},blocks:[{reps:4,work:{v:6,u:'min',t:{k:'pace',a:'',b:''}},rec:{v:2,u:'min',t:{k:'none'}}}],cool:{v:10,t:{k:'none'}}}; }
+function woValidate(wo){
+  if(!(wo.blocks||[]).some(b=>parseFloat(b.work.v)>0)&&!(wo.warm&&parseFloat(wo.warm.v)>0)) return 'Add at least one step with a duration.';
+  const chk=(t,name)=>{ if(!t||t.k==='none') return ''; if(t.k==='hr'){ const a=parseInt(t.a),b=parseInt(t.b); if(!(a>0&&b>0)) return name+': enter both HR values.'; if(a<60||b>230) return name+': HR looks out of range.'; } if(t.k==='pace'){ if(!woParsePace(t.a)||!woParsePace(t.b)) return name+': pace must be m:ss, e.g. 3:42.'; } return ''; };
+  let e=chk(wo.warm&&wo.warm.t,'Warm-up')||chk(wo.cool&&wo.cool.t,'Cool-down'); if(e) return e;
+  for(let i=0;i<wo.blocks.length;i++){ const b=wo.blocks[i]; e=chk(b.work.t,'Work '+(i+1))||(b.rec?chk(b.rec.t,'Recovery '+(i+1)):''); if(e) return e; }
+  return '';
+}
+function icuSendWorkout(ctx,text){
+  if(!icuConfigured()) return Promise.reject(new Error('intervals.icu is not set up. Add your athlete ID and API key in Settings.'));
+  const body={category:'WORKOUT',start_date_local:ctx.dateStr+'T00:00:00',type:'Run',name:ctx.title||'Workout',description:text};
+  const base='https://intervals.icu/api/v1/athlete/'+encodeURIComponent(icuId())+'/events';
+  const url=ctx.eventId?base+'/'+encodeURIComponent(ctx.eventId):base;
+  return fetch(url,{method:ctx.eventId?'PUT':'POST',headers:{'Authorization':'Basic '+btoa('API_KEY:'+icuKey()),'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body)}).then(r=>{
+    if(r.status===401||r.status===403) throw new Error('intervals.icu rejected the key ('+r.status+').');
+    if(r.status===404&&ctx.eventId){ ctx.eventId=null; throw new Error('The earlier workout was removed in intervals.icu. Tap Send again to add it fresh.'); }
+    if(!r.ok) throw new Error('intervals.icu returned '+r.status+'.');
+    return r.json();
+  });
+}
+function showWorkoutBuilder(init,ctx){
+  const wo=JSON.parse(JSON.stringify(init||woBlank()));
+  let saved=!!init, dirty=!init, confirmT=null;
+  coachSheet('Workout',(sheet,close)=>{
+    sheet.appendChild(div({style:{fontSize:'10px',color:'var(--text-dim)',marginTop:'-6px',marginBottom:'10px'}},(ctx.title||'')+'  \u00b7  '+fmtDate(new Date(ctx.dateStr+'T12:00:00'))));
+    const body=div({}); sheet.appendChild(body);
+    const msg=div({style:{fontSize:'10px',minHeight:'14px',margin:'6px 0',lineHeight:'1.5',whiteSpace:'pre-wrap',color:'var(--text-dim)'}});
+    const tot=div({style:{display:'flex',justifyContent:'space-between',fontSize:'11px',color:'var(--text-dim)',margin:'2px 2px 8px'}});
+    const pre=div({style:{fontSize:'11px',lineHeight:'1.6',whiteSpace:'pre-wrap',color:'var(--text)',background:'var(--bg-input)',border:'1px solid var(--border-subtle)',borderRadius:'6px',padding:'8px 10px'}});
+    const sendB=btn({class:'btn',style:{flex:'2'}},'');
+    const saveB=btn({class:'btn',style:{flex:'1'}},'Save to plan');
+    const C={work:'#fd79a8',rec:'#2ee6a6',warm:'#ffd166',cool:'#2ee6a6'};
+    const refreshOut=()=>{
+      const t=woText(wo), m=woTotalMin(wo);
+      pre.textContent=t||'(nothing yet)';
+      tot.innerHTML=''; tot.appendChild(span({},'')); tot.appendChild(span({},m!=null?('about '+m+' min total'):'total time needs a pace target on distance steps'));
+      sendB.textContent=ctx.eventId?(dirty?'Save, then update':'Update in intervals.icu'):'Send to intervals.icu';
+      sendB.style.opacity=(saved&&!dirty)?'1':'0.45';
+      saveB.textContent=(saved&&!dirty)?'Saved':'Save to plan';
+    };
+    const touch=()=>{ dirty=true; confirmT&&clearTimeout(confirmT); refreshOut(); };
+    const num=(val,cb,ph,w)=>{ const i=inp({class:'inp',type:'number',value:val,placeholder:ph||''}); i.setAttribute('inputmode','decimal'); i.addEventListener('input',()=>{cb(i.value);touch();}); return i; };
+    const txt=(val,cb,ph)=>{ const i=inp({class:'inp',type:'text',value:val,placeholder:ph||''}); i.setAttribute('inputmode','numeric'); i.addEventListener('input',()=>{cb(i.value);touch();}); return i; };
+    const seg=(opts,cur,cb)=>{ const r=div({style:{display:'flex',border:'1px solid var(--border-btn)',borderRadius:'6px',overflow:'hidden'}}); opts.forEach(([k,l])=>r.appendChild(btn({style:{flex:'1',padding:'9px 0',fontSize:'11px',border:'none',background:cur===k?'#b8ff4f22':'var(--bg-input)',color:cur===k?'#b8ff4f':'var(--text-mute)'},onclick:()=>{cb(k);}},l))); return r; };
+    const targetUi=(t,redraw)=>{
+      const w=div({});
+      w.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.12em',color:'var(--text-mute)',margin:'6px 0 4px'}},'TARGET'));
+      w.appendChild(seg([['none','None'],['hr','HR'],['pace','Pace']],t.k,k=>{ t.k=k; if(k==='hr'&&t.a===undefined){t.a='';t.b='';} if(k==='pace'){ if(typeof t.a!=='string'||t.a.indexOf(':')<0){t.a='';t.b='';} } if(k==='hr'&&String(t.a).indexOf(':')>=0){t.a='';t.b='';} touch(); redraw(); }));
+      if(t.k==='hr'||t.k==='pace'){
+        const g=div({class:'grid2',style:{marginTop:'6px'}});
+        const isP=t.k==='pace';
+        g.appendChild(div({},[lbl(isP?'Fast /km':'From bpm'),isP?txt(t.a,v=>t.a=v,'3:38'):num(t.a,v=>t.a=v,'131')]));
+        g.appendChild(div({},[lbl(isP?'Slow /km':'To bpm'),isP?txt(t.b,v=>t.b=v,'3:46'):num(t.b,v=>t.b=v,'147')]));
+        w.appendChild(g);
+      }
+      return w;
+    };
+    const tag=(t,c)=>span({style:{display:'inline-block',fontSize:'9px',letterSpacing:'0.12em',padding:'2px 7px',borderRadius:'4px',border:'1px solid '+c+'88',color:c,marginBottom:'8px'}},t);
+    const cardEl=()=>div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'12px',marginBottom:'10px'}});
+    const stepUi=(st,color,label,redraw,opts)=>{
+      const w=div({style:{borderLeft:'2px solid '+color+'66',paddingLeft:'10px',margin:'6px 0 10px'}});
+      const hd=div({style:{display:'flex',justifyContent:'space-between'}}); hd.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.12em',color:color}},label.toUpperCase()));
+      if(opts&&opts.remove) hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px'},onclick:()=>{opts.remove();touch();redraw();}},'Remove'));
+      w.appendChild(hd);
+      const r=div({style:{display:'flex',gap:'8px',margin:'6px 0'}});
+      r.appendChild(div({style:{flex:'1'}},[num(st.v,v=>st.v=v,'0')]));
+      r.appendChild(div({style:{flex:'1.3'}},[seg([['min','Min'],['km','Km'],['m','M']],st.u||'min',k=>{st.u=k;touch();redraw();})]));
+      w.appendChild(r); w.appendChild(targetUi(st.t,redraw)); return w;
+    };
+    const draw=()=>{
+      body.innerHTML='';
+      // quick starts
+      const qs=div({style:{display:'flex',gap:'6px',flexWrap:'wrap',marginBottom:'10px'}});
+      [['4 x 6 min',4,6,2],['5 x 3 min',5,3,2],['8 x 2 min',8,2,2]].forEach(([l,r,w,rc])=>qs.appendChild(btn({style:{padding:'5px 9px',borderRadius:'4px',fontSize:'10px',background:'var(--bg-input)',border:'1px solid var(--border-btn)',color:'var(--text-dim)'},onclick:()=>{ wo.blocks=[{reps:r,work:{v:w,u:'min',t:{k:'pace',a:'',b:''}},rec:{v:rc,u:'min',t:{k:'none'}}}]; touch(); draw(); }},l)));
+      body.appendChild(qs);
+      // warm-up
+      const wc=cardEl(); wc.appendChild(tag('WARM-UP',C.warm));
+      if(!wo.warm) wo.warm={v:'',t:{k:'none'}};
+      wc.appendChild(div({},[lbl('Duration (min)'),num(wo.warm.v,v=>wo.warm.v=v,'0')]));
+      wc.appendChild(targetUi(wo.warm.t,draw)); body.appendChild(wc);
+      // blocks
+      wo.blocks.forEach((b,bi)=>{
+        const bc=cardEl(); const hd=div({style:{display:'flex',justifyContent:'space-between'}});
+        hd.appendChild(tag('REPEATS',C.work));
+        if(wo.blocks.length>1) hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px',height:'20px'},onclick:()=>{wo.blocks.splice(bi,1);touch();draw();}},'Remove'));
+        bc.appendChild(hd);
+        bc.appendChild(div({style:{width:'45%'}},[lbl('Repeats'),num(b.reps,v=>b.reps=v,'1')]));
+        bc.appendChild(stepUi(b.work,C.work,'Work',draw));
+        if(b.rec) bc.appendChild(stepUi(b.rec,C.rec,'Recovery',draw,{remove:()=>{b.rec=null;}}));
+        else bc.appendChild(btn({style:{width:'100%',padding:'9px',borderRadius:'8px',border:'1px dashed var(--border-btn)',background:'transparent',color:'var(--text-dim)',fontSize:'11px'},onclick:()=>{b.rec={v:2,u:'min',t:{k:'none'}};touch();draw();}},'+ Add recovery'));
+        body.appendChild(bc);
+      });
+      body.appendChild(btn({style:{width:'100%',padding:'9px',borderRadius:'8px',border:'1px dashed #b8ff4f',background:'transparent',color:'#b8ff4f',fontSize:'11px',marginBottom:'10px'},onclick:()=>{wo.blocks.push({reps:3,work:{v:3,u:'min',t:{k:'pace',a:'',b:''}},rec:{v:2,u:'min',t:{k:'none'}}});touch();draw();}},'+ Add repeats'));
+      // cool-down
+      const cc=cardEl(); cc.appendChild(tag('COOL-DOWN',C.cool));
+      if(!wo.cool) wo.cool={v:'',t:{k:'none'}};
+      cc.appendChild(div({},[lbl('Duration (min)'),num(wo.cool.v,v=>wo.cool.v=v,'0')]));
+      cc.appendChild(targetUi(wo.cool.t,draw)); body.appendChild(cc);
+      refreshOut();
+    };
+    draw();
+    sheet.appendChild(tot);
+    sheet.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.12em',color:'var(--text-mute)',marginBottom:'4px'}},'WHAT GETS SENT TO INTERVALS.ICU'));
+    sheet.appendChild(pre); sheet.appendChild(msg);
+    const doSave=()=>{
+      const e=woValidate(wo); if(e){ msg.style.color='#ff6b6b'; msg.textContent=e; return false; }
+      ctx.onSave(JSON.parse(JSON.stringify(wo)),woTotalMin(wo)||0); saved=true; dirty=false; msg.style.color='#00ff87'; msg.textContent='Saved to the plan.'; refreshOut(); return true;
+    };
+    saveB.onclick=()=>{ doSave(); };
+    sendB.onclick=()=>{
+      if(!saved||dirty){ msg.style.color='#ffd166'; msg.textContent='Save to plan first, then send.'; return; }
+      if(!confirmT){ sendB.textContent='Tap again to confirm'; msg.style.color='var(--text-dim)'; msg.textContent='This adds the workout to your intervals.icu calendar on '+ctx.dateStr+', and Garmin picks it up from there.'; confirmT=setTimeout(()=>{confirmT=null;refreshOut();},5000); return; }
+      clearTimeout(confirmT); confirmT=null; msg.style.color='var(--text-dim)'; msg.textContent='Sending...';
+      icuSendWorkout(ctx,woText(wo)).then(r=>{ ctx.eventId=r&&r.id!=null?String(r.id):ctx.eventId; if(ctx.eventId) ctx.onSent(ctx.eventId); msg.style.color='#00ff87'; msg.textContent='Sent. It should appear in intervals.icu now, and on your watch after Garmin syncs.'; refreshOut(); })
+        .catch(e=>{ msg.style.color='#ff6b6b'; msg.textContent=(e&&e.message&&/^(intervals|The earlier|Add|Set)/.test(e.message))?e.message:'Could not reach intervals.icu ('+((e&&e.message)||'network')+').'; refreshOut(); });
+    };
+    const row=div({style:{display:'flex',gap:'8px',marginTop:'4px'}}); row.appendChild(saveB); row.appendChild(sendB); sheet.appendChild(row);
+    sheet.appendChild(btn({class:'btn-ghost',style:{width:'100%',marginTop:'6px'},onclick:close},'Close'));
+    refreshOut();
+  });
+}
 function showActivityModal(wIdx, dIdx, aIdx, planSession){
   const activities=getDayActivities(wIdx,dIdx);
   const existing=activities[aIdx]||{};
@@ -1669,6 +1838,7 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
   const _pm0=existing.planned||{km:existing.actualKm,vert:existing.actualVert,hrs:existing.actualHrs};
   const pm={km:parseFloat(_pm0.km)||0,vert:parseFloat(_pm0.vert)||0,hrs:parseFloat(_pm0.hrs)||0};
   let pmBuild=null;
+  let wo=existing.wo||null, woEv=existing.woEv||null;
 
   const tc=()=>TC[type]||'#555';
 
@@ -1772,6 +1942,30 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
     updatePaceBox();
   }
 
+  // Workout builder entry (planned sessions today or later)
+  if(!existing.completed && _slotDs>=today() && type!=='rest' && type!=='strength'){
+    const woBox=div({style:{marginBottom:'12px',padding:'9px 10px',background:'var(--bg-input)',border:'1px solid var(--border-subtle)',borderRadius:'6px'}});
+    const drawWo=()=>{
+      woBox.innerHTML='';
+      const hd=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center'}});
+      hd.appendChild(span({style:{fontSize:'9px',letterSpacing:'0.12em',color:'var(--text-mute)'}},'WORKOUT'+(woEv?'  \u00b7  SENT':'')));
+      hd.appendChild(btn({class:'btn-sm',style:{background:'var(--bg-btn)',border:'1px solid var(--border)',color:'var(--accent, #b8ff4f)',fontSize:'10px'},onclick:()=>{
+        showWorkoutBuilder(wo,{
+          title:label||'Workout', dateStr:_slotDs, eventId:woEv,
+          onSave:(w,totalMin)=>{
+            wo=w;
+            if(planning&&totalMin>0){ pm.hrs=Math.round(totalMin/60*1000)/1000; if(pmBuild) pmBuild(); }
+            persistAct(); drawWo(); render();
+          },
+          onSent:(id)=>{ woEv=id; persistAct(); drawWo(); }
+        });
+      }},wo?'Edit':'+ Build'));
+      woBox.appendChild(hd);
+      if(wo){ woBox.appendChild(div({style:{fontSize:'10px',color:'var(--text-dim)',whiteSpace:'pre-wrap',marginTop:'6px',lineHeight:'1.5'}},woText(wo))); }
+    };
+    drawWo(); sheet.appendChild(woBox);
+  }
+
   // Fuel tracking -- only relevant for efforts long enough that fuelling matters.
   // Threshold: 1.5hrs. Carbs/Fluid/Sodium are totals for the session; rates (g/hr etc)
   // are derived live from duration, same readout pattern as Vert ratio above.
@@ -1837,7 +2031,7 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
   sheet.appendChild(noteWrap);
 
   const btnRow=div({style:{display:'flex',gap:'8px'}});
-  const saveBtn=btn({class:'btn btn-ok',style:{flex:'1'},onclick:()=>{
+  function persistAct(){
     const updated=[...getDayActivities(wIdx,dIdx)];
     const slotDs=slotDate(wIdx,getPlan()[wIdx]?.days[dIdx]?.day||'Mon');
     const isLoggedDay=slotDs<=today();
@@ -1849,6 +2043,8 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
       ts:Date.now()
     };
     if(existing.detail) baseAct.detail=existing.detail;
+    if(wo) baseAct.wo=wo; if(woEv) baseAct.woEv=woEv;
+    if(!existing.id) existing.id=baseAct.id;
     if(planning){
       updated[aIdx]=Object.assign(baseAct,{actualKm:'',actualVert:'',actualHrs:'',completed:false,
         planned:{km:Math.round(pm.km*10)/10,vert:Math.round(pm.vert),hrs:Math.round(pm.hrs*1000)/1000}});
@@ -1857,6 +2053,10 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
         existing.planned?{planned:existing.planned}:{});
     }
     saveDayActivities(wIdx,dIdx,updated);
+    return isLoggedDay;
+  }
+  const saveBtn=btn({class:'btn btn-ok',style:{flex:'1'},onclick:()=>{
+    const isLoggedDay=persistAct();
     overlay.remove(); render();
     if(!planning&&type==='race'&&isLoggedDay){ setTimeout(()=>{ try{ openRaceDebrief(wIdx,dIdx,aIdx); }catch(e){} },60); }
   }},'SAVE');
@@ -2972,7 +3172,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='2 Dec r65';
+const APP_BUILD='2 Dec r66';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
