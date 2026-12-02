@@ -1721,19 +1721,27 @@ function showWorkoutBuilder(init,ctx){
     const tot=div({style:{display:'flex',justifyContent:'space-between',fontSize:'11px',color:'var(--text-dim)',margin:'2px 2px 8px'}});
     const pre=div({style:{fontSize:'11px',lineHeight:'1.6',whiteSpace:'pre-wrap',color:'var(--text)',background:'var(--bg-input)',border:'1px solid var(--border-subtle)',borderRadius:'6px',padding:'8px 10px'}});
     const sendB=btn({class:'btn',style:{flex:'2'}},'');
-    const saveB=btn({class:'btn',style:{flex:'1'}},'Save to plan');
+    const saveB=btn({class:'btn',style:{flex:'1'}},'Save');
     const C={work:'#fd79a8',rec:'#2ee6a6',warm:'#ffd166',cool:'#2ee6a6'};
     const refreshOut=()=>{
       const t=woText(wo), m=woTotalMin(wo);
       pre.textContent=t||'(nothing yet)';
       tot.innerHTML=''; tot.appendChild(span({},'')); tot.appendChild(span({},m!=null?('about '+m+' min total'):'total time needs a pace target on distance steps'));
-      sendB.textContent=ctx.eventId?(dirty?'Save, then update':'Update in intervals.icu'):'Send to intervals.icu';
+      sendB.textContent=ctx.eventId?'Update on watch':'Send to watch';
       sendB.style.opacity=(saved&&!dirty)?'1':'0.45';
-      saveB.textContent=(saved&&!dirty)?'Saved':'Save to plan';
+      saveB.textContent=(saved&&!dirty)?'Saved':'Save';
     };
     const touch=()=>{ dirty=true; confirmT&&clearTimeout(confirmT); refreshOut(); };
     const num=(val,cb,ph,w)=>{ const i=inp({class:'inp',type:'number',value:val,placeholder:ph||''}); i.setAttribute('inputmode','decimal'); i.addEventListener('input',()=>{cb(i.value);touch();}); return i; };
-    const txt=(val,cb,ph)=>{ const i=inp({class:'inp',type:'text',value:val,placeholder:ph||''}); i.setAttribute('inputmode','numeric'); i.addEventListener('input',()=>{cb(i.value);touch();}); return i; };
+    // Pace field: numeric keypad, digits only. 345 becomes 3:45 and 1015 becomes 10:15.
+    const fmtPaceDigits=d=>{ d=String(d).replace(/\D/g,'').slice(0,4); if(d.length<=2) return d; return d.slice(0,d.length-2)+':'+d.slice(-2); };
+    const txt=(val,cb,ph)=>{
+      const i=inp({class:'inp',type:'text',value:val?fmtPaceDigits(val):'',placeholder:ph||''});
+      i.setAttribute('inputmode','numeric'); i.setAttribute('autocomplete','off');
+      i.addEventListener('input',()=>{ i.value=fmtPaceDigits(i.value); cb(i.value); touch(); });
+      i.addEventListener('blur',()=>{ const d=i.value.replace(/\D/g,''); if(d.length===1){ i.value=d+':00'; cb(i.value); touch(); } });
+      return i;
+    };
     const seg=(opts,cur,cb)=>{ const r=div({style:{display:'flex',border:'1px solid var(--border-btn)',borderRadius:'6px',overflow:'hidden'}}); opts.forEach(([k,l])=>r.appendChild(btn({style:{flex:'1',padding:'9px 0',fontSize:'11px',border:'none',background:cur===k?'#b8ff4f22':'var(--bg-input)',color:cur===k?'#b8ff4f':'var(--text-mute)'},onclick:()=>{cb(k);}},l))); return r; };
     const targetUi=(t,redraw)=>{
       const w=div({});
@@ -1801,7 +1809,7 @@ function showWorkoutBuilder(init,ctx){
     };
     saveB.onclick=()=>{ doSave(); };
     sendB.onclick=()=>{
-      if(!saved||dirty){ msg.style.color='#ffd166'; msg.textContent='Save to plan first, then send.'; return; }
+      if(!saved||dirty){ msg.style.color='#ffd166'; msg.textContent='Save first, then send.'; return; }
       if(!confirmT){ sendB.textContent='Tap again to confirm'; msg.style.color='var(--text-dim)'; msg.textContent='This adds the workout to your intervals.icu calendar on '+ctx.dateStr+', and Garmin picks it up from there.'; confirmT=setTimeout(()=>{confirmT=null;refreshOut();},5000); return; }
       clearTimeout(confirmT); confirmT=null; msg.style.color='var(--text-dim)'; msg.textContent='Sending...';
       icuSendWorkout(ctx,woText(wo)).then(r=>{ ctx.eventId=r&&r.id!=null?String(r.id):ctx.eventId; if(ctx.eventId) ctx.onSent(ctx.eventId); msg.style.color='#00ff87'; msg.textContent='Sent. It should appear in intervals.icu now, and on your watch after Garmin syncs.'; refreshOut(); })
@@ -3172,7 +3180,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='2 Dec r66';
+const APP_BUILD='2 Dec r68';
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
 function reviewDoneWeeks(){
