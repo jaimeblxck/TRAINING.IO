@@ -1659,12 +1659,14 @@ function woDur(v,u){
   v=parseFloat(v); if(!(v>0)) return '';
   if(u==='km') return (Math.round(v*100)/100)+'km';
   if(u==='m') return Math.round(v)+'mtr';
+  if(u==='sec') return Math.round(v)+'s';
   return (v===Math.round(v))?(v+'m'):(Math.round(v*60)+'s');
 }
-function woStepLine(st){ const d=woDur(st.v,st.u); if(!d) return ''; const t=woTarget(st.t); return '- '+d+(t?' '+t:''); }
+function woOn(st){ return !!st&&(st.u==='lap'||parseFloat(st.v)>0); }
+function woStepLine(st){ if(st.u==='lap'){ const tl=woTarget(st.t); return '- Press lap'+(tl?' '+tl:''); } const d=woDur(st.v,st.u); if(!d) return ''; const t=woTarget(st.t); return '- '+d+(t?' '+t:''); }
 function woText(wo){
   const L=[];
-  if(wo.warm&&parseFloat(wo.warm.v)>0){ L.push('Warmup'); L.push(woStepLine({v:wo.warm.v,u:'min',t:wo.warm.t})); L.push(''); }
+  if(woOn(wo.warm)){ L.push('Warmup'); L.push(woStepLine({v:wo.warm.v,u:wo.warm.u||'min',t:wo.warm.t})); L.push(''); }
   (wo.blocks||[]).forEach((b,i)=>{
     const w=woStepLine(b.work); if(!w) return;
     const reps=Math.max(1,parseInt(b.reps)||1);
@@ -1672,7 +1674,7 @@ function woText(wo){
     if(b.rec){ const r=woStepLine(b.rec); if(r) L.push(r); }
     L.push('');
   });
-  if(wo.cool&&parseFloat(wo.cool.v)>0){ L.push('Cooldown'); L.push(woStepLine({v:wo.cool.v,u:'min',t:wo.cool.t})); }
+  if(woOn(wo.cool)){ L.push('Cooldown'); L.push(woStepLine({v:wo.cool.v,u:wo.cool.u||'min',t:wo.cool.t})); }
   while(L.length&&L[L.length-1]==='') L.pop();
   return L.join('\n');
 }
@@ -1680,20 +1682,22 @@ function woText(wo){
 function woTotalMin(wo){
   let sec=0, ok=true;
   const add=(st,mult)=>{
+    if(st.u==='lap'){ ok=false; return; }
     const v=parseFloat(st.v); if(!(v>0)) return;
     if(st.u==='min'||!st.u){ sec+=v*60*mult; return; }
+    if(st.u==='sec'){ sec+=v*mult; return; }
     const km=st.u==='km'?v:v/1000;
     const a=st.t&&st.t.k==='pace'?woParsePace(st.t.a):null, b=st.t&&st.t.k==='pace'?woParsePace(st.t.b):null;
     if(a&&b){ sec+=km*((a+b)/2)*mult; } else ok=false;
   };
-  if(wo.warm) add({v:wo.warm.v,u:'min'},1);
+  if(wo.warm) add({v:wo.warm.v,u:wo.warm.u||'min'},1);
   (wo.blocks||[]).forEach(b=>{ const r=Math.max(1,parseInt(b.reps)||1); add(b.work,r); if(b.rec) add(b.rec,r); });
-  if(wo.cool) add({v:wo.cool.v,u:'min'},1);
-  return ok?Math.round(sec/60):null;
+  if(wo.cool) add({v:wo.cool.v,u:wo.cool.u||'min'},1);
+  return ok?Math.round(sec/6)/10:null;
 }
 function woBlank(){ return {warm:{v:15,t:{k:'none'}},blocks:[{reps:4,work:{v:6,u:'min',t:{k:'pace',a:'',b:''}},rec:{v:2,u:'min',t:{k:'none'}}}],cool:{v:10,t:{k:'none'}}}; }
 function woValidate(wo){
-  if(!(wo.blocks||[]).some(b=>parseFloat(b.work.v)>0)&&!(wo.warm&&parseFloat(wo.warm.v)>0)) return 'Add at least one step with a duration.';
+  if(!(wo.blocks||[]).some(b=>woOn(b.work))&&!woOn(wo.warm)) return 'Add at least one step with a duration.';
   const chk=(t,name)=>{ if(!t||t.k==='none') return ''; if(t.k==='hr'){ const a=parseInt(t.a),b=parseInt(t.b); if(!(a>0&&b>0)) return name+': enter both HR values.'; if(a<60||b>230) return name+': HR looks out of range.'; } if(t.k==='pace'){ if(!woParsePace(t.a)||!woParsePace(t.b)) return name+': pace must be m:ss, e.g. 3:42.'; } return ''; };
   let e=chk(wo.warm&&wo.warm.t,'Warm-up')||chk(wo.cool&&wo.cool.t,'Cool-down'); if(e) return e;
   for(let i=0;i<wo.blocks.length;i++){ const b=wo.blocks[i]; e=chk(b.work.t,'Work '+(i+1))||(b.rec?chk(b.rec.t,'Recovery '+(i+1)):''); if(e) return e; }
@@ -1713,7 +1717,7 @@ function icuSendWorkout(ctx,text){
 }
 function showWorkoutBuilder(init,ctx){
   const wo=JSON.parse(JSON.stringify(init||woBlank()));
-  let saved=!!init, dirty=!init, confirmT=null;
+  let saved=!!init, dirty=!init||!!ctx.stale, confirmT=null;
   coachSheet('Workout',(sheet,close)=>{
     sheet.appendChild(div({style:{fontSize:'10px',color:'var(--text-dim)',marginTop:'-6px',marginBottom:'10px'}},(ctx.title||'')+'  \u00b7  '+fmtDate(new Date(ctx.dateStr+'T12:00:00'))));
     const body=div({}); sheet.appendChild(body);
@@ -1726,7 +1730,7 @@ function showWorkoutBuilder(init,ctx){
     const refreshOut=()=>{
       const t=woText(wo), m=woTotalMin(wo);
       pre.textContent=t||'(nothing yet)';
-      tot.innerHTML=''; tot.appendChild(span({},'')); tot.appendChild(span({},m!=null?('about '+m+' min total'):'total time needs a pace target on distance steps'));
+      tot.innerHTML=''; tot.appendChild(span({},'')); tot.appendChild(span({},m!=null?('about '+m+' min total'):(JSON.stringify(wo).indexOf('"lap"')>=0?'lap steps: your session time and distance are used':'total time needs a pace target on distance steps')));
       sendB.textContent=ctx.eventId?'Update on watch':'Send to watch';
       sendB.style.opacity=(saved&&!dirty)?'1':'0.45';
       saveB.textContent=(saved&&!dirty)?'Saved':'Save';
@@ -1756,6 +1760,12 @@ function showWorkoutBuilder(init,ctx){
       }
       return w;
     };
+    const edgeRow=(st,redraw)=>{
+      const r=div({style:{display:'flex',gap:'8px',alignItems:'flex-end'}});
+      if(st.u!=='lap') r.appendChild(div({style:{flex:'1'}},[lbl(st.u==='sec'?'Duration (sec)':'Duration (min)'),num(st.v,v=>st.v=v,'0')]));
+      r.appendChild(div({style:{flex:'1.6'}},[lbl('Ends'),seg([['min','Min'],['sec','Sec'],['lap','Lap']],st.u||'min',k=>{st.u=k;touch();redraw();})]));
+      return r;
+    };
     const tag=(t,c)=>span({style:{display:'inline-block',fontSize:'9px',letterSpacing:'0.12em',padding:'2px 7px',borderRadius:'4px',border:'1px solid '+c+'88',color:c,marginBottom:'8px'}},t);
     const cardEl=()=>div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'12px',marginBottom:'10px'}});
     const stepUi=(st,color,label,redraw,opts)=>{
@@ -1764,8 +1774,8 @@ function showWorkoutBuilder(init,ctx){
       if(opts&&opts.remove) hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px'},onclick:()=>{opts.remove();touch();redraw();}},'Remove'));
       w.appendChild(hd);
       const r=div({style:{display:'flex',gap:'8px',margin:'6px 0'}});
-      r.appendChild(div({style:{flex:'1'}},[num(st.v,v=>st.v=v,'0')]));
-      r.appendChild(div({style:{flex:'1.3'}},[seg([['min','Min'],['km','Km'],['m','M']],st.u||'min',k=>{st.u=k;touch();redraw();})]));
+      if(st.u!=='lap') r.appendChild(div({style:{flex:'1'}},[num(st.v,v=>st.v=v,'0')]));
+      r.appendChild(div({style:{flex:'2.6'}},[seg([['min','Min'],['sec','Sec'],['km','Km'],['m','M'],['lap','Lap']],st.u||'min',k=>{st.u=k;touch();redraw();})]));
       w.appendChild(r); w.appendChild(targetUi(st.t,redraw)); return w;
     };
     const draw=()=>{
@@ -1777,7 +1787,7 @@ function showWorkoutBuilder(init,ctx){
       // warm-up
       const wc=cardEl(); wc.appendChild(tag('WARM-UP',C.warm));
       if(!wo.warm) wo.warm={v:'',t:{k:'none'}};
-      wc.appendChild(div({},[lbl('Duration (min)'),num(wo.warm.v,v=>wo.warm.v=v,'0')]));
+      wc.appendChild(edgeRow(wo.warm,draw));
       wc.appendChild(targetUi(wo.warm.t,draw)); body.appendChild(wc);
       // blocks
       wo.blocks.forEach((b,bi)=>{
@@ -1795,7 +1805,7 @@ function showWorkoutBuilder(init,ctx){
       // cool-down
       const cc=cardEl(); cc.appendChild(tag('COOL-DOWN',C.cool));
       if(!wo.cool) wo.cool={v:'',t:{k:'none'}};
-      cc.appendChild(div({},[lbl('Duration (min)'),num(wo.cool.v,v=>wo.cool.v=v,'0')]));
+      cc.appendChild(edgeRow(wo.cool,draw));
       cc.appendChild(targetUi(wo.cool.t,draw)); body.appendChild(cc);
       refreshOut();
     };
@@ -1846,7 +1856,7 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
   const _pm0=existing.planned||{km:existing.actualKm,vert:existing.actualVert,hrs:existing.actualHrs};
   const pm={km:parseFloat(_pm0.km)||0,vert:parseFloat(_pm0.vert)||0,hrs:parseFloat(_pm0.hrs)||0};
   let pmBuild=null;
-  let wo=existing.wo||null, woEv=existing.woEv||null;
+  let wo=existing.wo||null, woEv=existing.woEv||null, woStale=!!existing.woStale;
 
   const tc=()=>TC[type]||'#555';
 
@@ -1957,11 +1967,12 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
       woBox.innerHTML='';
       const hd=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center'}});
       hd.appendChild(span({style:{fontSize:'9px',letterSpacing:'0.12em',color:'var(--text-mute)'}},'WORKOUT'+(woEv?'  \u00b7  SENT':'')));
+      if(wo&&woStale) woBox.appendChild(div({style:{fontSize:'10px',color:'#ff9f43',margin:'6px 0 2px',lineHeight:'1.5'}},'Session was scaled. Check this workout still suits the new distance or time, then tap Edit and Save.'));
       hd.appendChild(btn({class:'btn-sm',style:{background:'var(--bg-btn)',border:'1px solid var(--border)',color:'var(--accent, #b8ff4f)',fontSize:'10px'},onclick:()=>{
         showWorkoutBuilder(wo,{
-          title:label||'Workout', dateStr:_slotDs, eventId:woEv,
+          title:label||'Workout', dateStr:_slotDs, eventId:woEv, stale:woStale,
           onSave:(w,totalMin)=>{
-            wo=w;
+            wo=w; woStale=false;
             if(planning&&totalMin>0){ pm.hrs=Math.round(totalMin/60*1000)/1000; if(pmBuild) pmBuild(); }
             persistAct(); drawWo(); render();
           },
@@ -2051,7 +2062,7 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
       ts:Date.now()
     };
     if(existing.detail) baseAct.detail=existing.detail;
-    if(wo) baseAct.wo=wo; if(woEv) baseAct.woEv=woEv;
+    if(wo) baseAct.wo=wo; if(woEv) baseAct.woEv=woEv; if(wo&&woStale) baseAct.woStale=true;
     if(!existing.id) existing.id=baseAct.id;
     if(planning){
       updated[aIdx]=Object.assign(baseAct,{actualKm:'',actualVert:'',actualHrs:'',completed:false,
@@ -2356,7 +2367,7 @@ function showWeekBuilder(wIdx){
   let existingN=0;
   for(let d=0;d<7;d++){
     getDayActivities(wIdx,d).filter(a=>a.type!=='rest').forEach(a=>{
-      form.days[d].push(mkSess(a.type||'easy',a.label,a.detail,actEffective(a),null,false)); existingN++;
+      { const ns=mkSess(a.type||'easy',a.label,a.detail,actEffective(a),null,false); if(a.wo){ ns.wo=a.wo; ns.woEv=a.woEv||null; ns.woStale=!!a.woStale; } form.days[d].push(ns); } existingN++;
     });
   }
   if(existingN===0) form.mode='blank';
@@ -2513,7 +2524,7 @@ function showWeekBuilder(wIdx){
     for(let d=0;d<7;d++){
       getDayActivities(i,d).filter(a=>a.type!=='rest').forEach(a=>{
         const e=actEffective(a);
-        { const ns=mkSess(a.type||'easy',a.label,a.detail,e,e,false); ns.pin=!defaultScaled(ns); form.days[d].push(ns); }
+        { const ns=mkSess(a.type||'easy',a.label,a.detail,e,e,false); ns.pin=!defaultScaled(ns); if(a.wo){ ns.wo=JSON.parse(JSON.stringify(a.wo)); ns.woStale=!!a.woStale; } form.days[d].push(ns); }
       });
     }
     form.pct=0; form.targetKm='';
@@ -2682,6 +2693,7 @@ function showWeekBuilder(wIdx){
         const ic=span({style:{color:c,display:'inline-flex'}}); ic.appendChild(typeIcon(s.type,13)); sum.appendChild(ic);
         sum.appendChild(span({style:{fontSize:'11px',color:'var(--text)',flex:'1',minWidth:'0',overflow:'hidden',textOverflow:'ellipsis',whiteSpace:'nowrap'}},
           (s.label||SESSION_LABELS[s.type]||s.type)+(sessSummary(s)?'  \u00b7  '+sessSummary(s):'')));
+        if(s.wo&&(s.woStale||(s.base&&!s.pin&&isScalable(s)&&Math.abs(computeF()-1)>0.001))) sum.appendChild(span({style:{fontSize:'8px',color:'#ff9f43',letterSpacing:'0.08em'}},'UPDATE WORKOUT'));
         if(s.pin&&s.base&&isScalable(s)) sum.appendChild(span({style:{fontSize:'8px',color:'var(--text-mute)',letterSpacing:'0.08em'}},'NOT SCALED'));
         sum.appendChild(span({style:{fontSize:'10px',color:'var(--text-mute)'}},s.open?'\u25b4':'\u270e'));
         row.appendChild(sum);
@@ -2714,13 +2726,16 @@ function showWeekBuilder(wIdx){
   }
 
   function save(){
-    const T=totals();
+    const T=totals(); const F=computeF();
     for(let d=0;d<7;d++){
       const acts=form.days[d].map(s=>{
         const a={id:newActId(),label:s.label||SESSION_LABELS[s.type]||s.type,type:s.type,
           actualKm:'',actualVert:'',actualHrs:'',perf:'',exec:'',note:'',completed:false,ts:Date.now(),
           planned:{km:Math.round((s.m.km||0)*10)/10,vert:Math.round(s.m.vert||0),hrs:Math.round((s.m.hrs||0)*1000)/1000}};
         if(s.detail) a.detail=s.detail;
+        if(s.wo){ a.wo=s.wo; if(s.woEv) a.woEv=s.woEv;
+          const scaledNow=!!s.base&&!s.pin&&isScalable(s)&&Math.abs(F-1)>0.001;
+          if(s.woStale||scaledNow) a.woStale=true; }
         return a;
       });
       saveDayActivities(wIdx,d,acts);
@@ -3180,7 +3195,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='2 Dec r69';
+const APP_BUILD='2 Dec r72';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -4664,6 +4679,7 @@ function buildDayPanel(wIdx,dIdx){
           const actHdr=div({style:{display:'flex',alignItems:'center',gap:'6px',marginBottom:'4px'}});
           actHdr.appendChild(span({style:{fontSize:'9px',background:atc,color:'#000',padding:'1px 5px',borderRadius:'3px',fontWeight:'700'}},TL[act.type||'easy']||'--'));
           actHdr.appendChild(span({style:{fontSize:'12px',color:act.completed?'#007a42':'var(--text)',flex:'1'}},act.label||'Activity'));
+          if(act.wo&&act.woStale&&!act.completed) actHdr.appendChild(span({style:{fontSize:'8px',color:'#ff9f43',border:'1px solid #ff9f4388',borderRadius:'3px',padding:'1px 4px',letterSpacing:'0.08em'}},'UPDATE WORKOUT'));
           if(act.completed) actHdr.appendChild(span({style:{fontSize:'9px',color:'#007a42',fontWeight:'700'}},'\u2713'));
 
           // Edit / delete / move buttons
