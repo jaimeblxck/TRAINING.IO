@@ -1663,18 +1663,26 @@ function woDur(v,u){
   return (v===Math.round(v))?(v+'m'):(Math.round(v*60)+'s');
 }
 function woOn(st){ return !!st&&(st.u==='lap'||parseFloat(st.v)>0); }
-function woStepLine(st){ if(st.u==='lap'){ const tl=woTarget(st.t); return '- Press lap'+(tl?' '+tl:''); } const d=woDur(st.v,st.u); if(!d) return ''; const t=woTarget(st.t); return '- '+d+(t?' '+t:''); }
+function woNote(n){ return String(n||'').replace(/[^A-Za-z .,'!?\/&()-]/g,' ').replace(/\s+/g,' ').trim().slice(0,40); }
+function woStepLine(st){ const nt=woNote(st.note), pf=nt?nt+' ':''; if(st.u==='lap'){ const tl=woTarget(st.t); return '- '+pf+'Press lap'+(tl?' '+tl:''); } const d=woDur(st.v,st.u); if(!d) return ''; const t=woTarget(st.t); return '- '+pf+d+(t?' '+t:''); }
 function woText(wo){
   const L=[];
-  if(woOn(wo.warm)){ L.push('Warmup'); L.push(woStepLine({v:wo.warm.v,u:wo.warm.u||'min',t:wo.warm.t})); L.push(''); }
+  if(woOn(wo.warm)){ L.push('Warmup'); L.push(woStepLine({v:wo.warm.v,u:wo.warm.u||'min',t:wo.warm.t,note:wo.warm.note})); L.push(''); }
   (wo.blocks||[]).forEach((b,i)=>{
     const w=woStepLine(b.work); if(!w) return;
     const reps=Math.max(1,parseInt(b.reps)||1);
-    L.push((i===0?'Main set':'Set '+(i+1))+' '+reps+'x'); L.push(w);
-    if(b.rec){ const r=woStepLine(b.rec); if(r) L.push(r); }
+    const nm=woNote(b.note)||(i===0?'Main set':'Set '+(i+1)), r=b.rec?woStepLine(b.rec):'';
+    if(b.single){ L.push(woNote(b.note)||'Step'); L.push(w); L.push(''); return; }
+    if(r&&b.skipLast&&reps>1){
+      const n=reps-1;
+      L.push(nm+(n>1?' '+n+'x':'')); L.push(w); L.push(r); L.push('');
+      L.push('Last rep'); L.push(w);
+    } else {
+      L.push(nm+' '+reps+'x'); L.push(w); if(r) L.push(r);
+    }
     L.push('');
   });
-  if(woOn(wo.cool)){ L.push('Cooldown'); L.push(woStepLine({v:wo.cool.v,u:wo.cool.u||'min',t:wo.cool.t})); }
+  if(woOn(wo.cool)){ L.push('Cooldown'); L.push(woStepLine({v:wo.cool.v,u:wo.cool.u||'min',t:wo.cool.t,note:wo.cool.note})); }
   while(L.length&&L[L.length-1]==='') L.pop();
   return L.join('\n');
 }
@@ -1691,7 +1699,7 @@ function woTotalMin(wo){
     if(a&&b){ sec+=km*((a+b)/2)*mult; } else ok=false;
   };
   if(wo.warm) add({v:wo.warm.v,u:wo.warm.u||'min'},1);
-  (wo.blocks||[]).forEach(b=>{ const r=Math.max(1,parseInt(b.reps)||1); add(b.work,r); if(b.rec) add(b.rec,r); });
+  (wo.blocks||[]).forEach(b=>{ const r=Math.max(1,parseInt(b.reps)||1); add(b.work,r); if(b.rec) add(b.rec,(b.skipLast&&r>1)?r-1:r); });
   if(wo.cool) add({v:wo.cool.v,u:wo.cool.u||'min'},1);
   return ok?Math.round(sec/6)/10:null;
 }
@@ -1768,6 +1776,7 @@ function showWorkoutBuilder(init,ctx){
     };
     const tag=(t,c)=>span({style:{display:'inline-block',fontSize:'9px',letterSpacing:'0.12em',padding:'2px 7px',borderRadius:'4px',border:'1px solid '+c+'88',color:c,marginBottom:'8px'}},t);
     const cardEl=()=>div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'12px',marginBottom:'10px'}});
+    const noteUi=(o)=>{ const i=inp({class:'inp',type:'text',value:o.note||'',placeholder:'Note (optional)'}); i.setAttribute('maxlength','40'); i.style.marginTop='8px'; i.style.fontSize='12px'; i.addEventListener('input',()=>{ o.note=i.value; touch(); }); return i; };
     const stepUi=(st,color,label,redraw,opts)=>{
       const w=div({style:{borderLeft:'2px solid '+color+'66',paddingLeft:'10px',margin:'6px 0 10px'}});
       const hd=div({style:{display:'flex',justifyContent:'space-between'}}); hd.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.12em',color:color}},label.toUpperCase()));
@@ -1776,7 +1785,7 @@ function showWorkoutBuilder(init,ctx){
       const r=div({style:{display:'flex',gap:'8px',margin:'6px 0'}});
       if(st.u!=='lap') r.appendChild(div({style:{flex:'1'}},[num(st.v,v=>st.v=v,'0')]));
       r.appendChild(div({style:{flex:'2.6'}},[seg([['min','Min'],['sec','Sec'],['km','Km'],['m','M'],['lap','Lap']],st.u||'min',k=>{st.u=k;touch();redraw();})]));
-      w.appendChild(r); w.appendChild(targetUi(st.t,redraw)); return w;
+      w.appendChild(r); w.appendChild(targetUi(st.t,redraw)); w.appendChild(noteUi(st)); return w;
     };
     const draw=()=>{
       body.innerHTML='';
@@ -1788,25 +1797,37 @@ function showWorkoutBuilder(init,ctx){
       const wc=cardEl(); wc.appendChild(tag('WARM-UP',C.warm));
       if(!wo.warm) wo.warm={v:'',t:{k:'none'}};
       wc.appendChild(edgeRow(wo.warm,draw));
-      wc.appendChild(targetUi(wo.warm.t,draw)); body.appendChild(wc);
+      wc.appendChild(targetUi(wo.warm.t,draw)); wc.appendChild(noteUi(wo.warm)); body.appendChild(wc);
       // blocks
       wo.blocks.forEach((b,bi)=>{
         const bc=cardEl(); const hd=div({style:{display:'flex',justifyContent:'space-between'}});
-        hd.appendChild(tag('REPEATS',C.work));
-        if(wo.blocks.length>1) hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px',height:'20px'},onclick:()=>{wo.blocks.splice(bi,1);touch();draw();}},'Remove'));
+        hd.appendChild(tag(b.single?'STEP':'REPEATS',b.single?'#a29bfe':C.work));
+        if(b.single||wo.blocks.length>1) hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px',height:'20px'},onclick:()=>{wo.blocks.splice(bi,1);touch();draw();}},'Remove'));
         bc.appendChild(hd);
+        if(b.single){
+          bc.appendChild(stepUi(b.work,'#a29bfe','Step',draw));
+          body.appendChild(bc); return;
+        }
         bc.appendChild(div({style:{width:'45%'}},[lbl('Repeats'),num(b.reps,v=>b.reps=v,'1')]));
         bc.appendChild(stepUi(b.work,C.work,'Work',draw));
-        if(b.rec) bc.appendChild(stepUi(b.rec,C.rec,'Recovery',draw,{remove:()=>{b.rec=null;}}));
-        else bc.appendChild(btn({style:{width:'100%',padding:'9px',borderRadius:'8px',border:'1px dashed var(--border-btn)',background:'transparent',color:'var(--text-dim)',fontSize:'11px'},onclick:()=>{b.rec={v:2,u:'min',t:{k:'none'}};touch();draw();}},'+ Add recovery'));
+        if(b.rec) bc.appendChild(stepUi(b.rec,C.rec,'Recovery',draw,{remove:()=>{b.rec=null;b.skipLast=false;}}));
+        else bc.appendChild(btn({style:{width:'100%',padding:'9px',borderRadius:'8px',border:'1px dashed var(--border-btn)',background:'transparent',color:'var(--text-dim)',fontSize:'11px',marginBottom:'6px'},onclick:()=>{b.rec={v:2,u:'min',t:{k:'none'}};touch();draw();}},'+ Add recovery'));
+        if(b.rec&&(parseInt(b.reps)||1)>1) bc.appendChild(btn({style:{width:'100%',padding:'9px',borderRadius:'8px',marginBottom:'6px',fontSize:'11px',
+          border:'1px solid '+(b.skipLast?'#b8ff4f':'var(--border-btn)'),background:b.skipLast?'#b8ff4f22':'transparent',color:b.skipLast?'#b8ff4f':'var(--text-dim)'},
+          onclick:()=>{b.skipLast=!b.skipLast;touch();draw();}},(b.skipLast?'\u2713 ':'')+'Skip last recovery'));
+        { const bn=inp({class:'inp',type:'text',value:b.note||'',placeholder:'Repeat note, e.g. Hill reps (optional)'}); bn.setAttribute('maxlength','40'); bn.style.fontSize='12px'; bn.addEventListener('input',()=>{ b.note=bn.value; touch(); }); bc.appendChild(lbl('Repeat note')); bc.appendChild(bn); }
         body.appendChild(bc);
       });
-      body.appendChild(btn({style:{width:'100%',padding:'9px',borderRadius:'8px',border:'1px dashed #b8ff4f',background:'transparent',color:'#b8ff4f',fontSize:'11px',marginBottom:'10px'},onclick:()=>{wo.blocks.push({reps:3,work:{v:3,u:'min',t:{k:'pace',a:'',b:''}},rec:{v:2,u:'min',t:{k:'none'}}});touch();draw();}},'+ Add repeats'));
+      { const ar=div({style:{display:'flex',gap:'8px',marginBottom:'10px'}});
+        const ab=(l,fn)=>btn({style:{flex:'1',padding:'9px',borderRadius:'8px',border:'1px dashed #b8ff4f',background:'transparent',color:'#b8ff4f',fontSize:'11px'},onclick:()=>{fn();touch();draw();}},l);
+        ar.appendChild(ab('+ Add repeats',()=>wo.blocks.push({reps:3,work:{v:3,u:'min',t:{k:'pace',a:'',b:''}},rec:{v:2,u:'min',t:{k:'none'}}})));
+        ar.appendChild(ab('+ Add step',()=>wo.blocks.push({single:true,reps:1,work:{v:10,u:'min',t:{k:'none'}},rec:null})));
+        body.appendChild(ar); }
       // cool-down
       const cc=cardEl(); cc.appendChild(tag('COOL-DOWN',C.cool));
       if(!wo.cool) wo.cool={v:'',t:{k:'none'}};
       cc.appendChild(edgeRow(wo.cool,draw));
-      cc.appendChild(targetUi(wo.cool.t,draw)); body.appendChild(cc);
+      cc.appendChild(targetUi(wo.cool.t,draw)); cc.appendChild(noteUi(wo.cool)); body.appendChild(cc);
       refreshOut();
     };
     draw();
@@ -3195,7 +3216,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='2 Dec r72';
+const APP_BUILD='2 Dec r74';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
