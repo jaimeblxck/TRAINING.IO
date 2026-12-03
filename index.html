@@ -1651,8 +1651,8 @@ function woParsePace(t){ const m=/^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(t||''))
 function woFmtPace(sec){ sec=Math.round(sec); return Math.floor(sec/60)+':'+('0'+(sec%60)).slice(-2); }
 function woTarget(t){
   if(!t||t.k==='none') return '';
-  if(t.k==='hr'){ const a=parseInt(t.a), b=parseInt(t.b); if(!(a>0)||!(b>0)) return ''; return Math.min(a,b)+'-'+Math.max(a,b)+'bpm'; }
-  if(t.k==='pace'){ const a=woParsePace(t.a), b=woParsePace(t.b); if(!a||!b) return ''; return woFmtPace(Math.max(a,b))+'-'+woFmtPace(Math.min(a,b))+'/km Pace'; }
+  if(t.k==='hr'){ const a=parseInt(t.a), b=parseInt(t.b); if(t.single) return a>0?(a+'bpm'):''; if(!(a>0)||!(b>0)) return ''; return Math.min(a,b)+'-'+Math.max(a,b)+'bpm'; }
+  if(t.k==='pace'){ const a=woParsePace(t.a), b=woParsePace(t.b); if(t.single) return a?(woFmtPace(a)+'/km Pace'):''; if(!a||!b) return ''; return woFmtPace(Math.max(a,b))+'-'+woFmtPace(Math.min(a,b))+'/km Pace'; }
   return '';
 }
 function woDur(v,u){
@@ -1706,7 +1706,7 @@ function woTotalMin(wo){
 function woBlank(){ return {warm:{v:15,t:{k:'none'}},blocks:[{reps:4,work:{v:6,u:'min',t:{k:'pace',a:'',b:''}},rec:{v:2,u:'min',t:{k:'none'}}}],cool:{v:10,t:{k:'none'}}}; }
 function woValidate(wo){
   if(!(wo.blocks||[]).some(b=>woOn(b.work))&&!woOn(wo.warm)) return 'Add at least one step with a duration.';
-  const chk=(t,name)=>{ if(!t||t.k==='none') return ''; if(t.k==='hr'){ const a=parseInt(t.a),b=parseInt(t.b); if(!(a>0&&b>0)) return name+': enter both HR values.'; if(a<60||b>230) return name+': HR looks out of range.'; } if(t.k==='pace'){ if(!woParsePace(t.a)||!woParsePace(t.b)) return name+': pace must be m:ss, e.g. 3:42.'; } return ''; };
+  const chk=(t,name)=>{ if(!t||t.k==='none') return ''; if(t.k==='hr'){ const a=parseInt(t.a),b=t.single?a:parseInt(t.b); if(!(a>0&&b>0)) return name+(t.single?': enter the HR value.':': enter both HR values.'); if(a<60||b>230) return name+': HR looks out of range.'; } if(t.k==='pace'){ if(!woParsePace(t.a)||(!t.single&&!woParsePace(t.b))) return name+': pace must be m:ss, e.g. 3:42.'; } return ''; };
   let e=chk(wo.warm&&wo.warm.t,'Warm-up')||chk(wo.cool&&wo.cool.t,'Cool-down'); if(e) return e;
   for(let i=0;i<wo.blocks.length;i++){ const b=wo.blocks[i]; e=chk(b.work.t,'Work '+(i+1))||(b.rec?chk(b.rec.t,'Recovery '+(i+1)):''); if(e) return e; }
   return '';
@@ -1762,8 +1762,14 @@ function showWorkoutBuilder(init,ctx){
       if(t.k==='hr'||t.k==='pace'){
         const g=div({class:'grid2',style:{marginTop:'6px'}});
         const isP=t.k==='pace';
-        g.appendChild(div({},[lbl(isP?'Fast /km':'From bpm'),isP?txt(t.a,v=>t.a=v,'3:38'):num(t.a,v=>t.a=v,'131')]));
-        g.appendChild(div({},[lbl(isP?'Slow /km':'To bpm'),isP?txt(t.b,v=>t.b=v,'3:46'):num(t.b,v=>t.b=v,'147')]));
+        w.appendChild(div({style:{marginTop:'6px'}},[seg([['r','Range'],['s','Single value']],t.single?'s':'r',k=>{ t.single=(k==='s'); touch(); redraw(); })]));
+        if(t.single){
+          g.style.gridTemplateColumns='1fr';
+          g.appendChild(div({},[lbl(isP?'Pace /km':'Target bpm'),isP?txt(t.a,v=>t.a=v,'3:42'):num(t.a,v=>t.a=v,'140')]));
+        } else {
+          g.appendChild(div({},[lbl(isP?'Fast /km':'From bpm'),isP?txt(t.a,v=>t.a=v,'3:38'):num(t.a,v=>t.a=v,'131')]));
+          g.appendChild(div({},[lbl(isP?'Slow /km':'To bpm'),isP?txt(t.b,v=>t.b=v,'3:46'):num(t.b,v=>t.b=v,'147')]));
+        }
         w.appendChild(g);
       }
       return w;
@@ -3218,7 +3224,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='3 Dec r76';
+const APP_BUILD='3 Dec r77';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
