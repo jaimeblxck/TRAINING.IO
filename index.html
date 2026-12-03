@@ -3233,7 +3233,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='3 Dec r79';
+const APP_BUILD='3 Dec r81';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
