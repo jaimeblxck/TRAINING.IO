@@ -1713,7 +1713,7 @@ function woTotalMin(wo){
   if(wo.cool) add({v:wo.cool.v,u:wo.cool.u||'min',lap:wo.cool.lap},1);
   return ok?Math.round(sec/6)/10:null;
 }
-function woBlank(){ return {warm:{v:15,t:{k:'none'}},blocks:[{reps:4,work:{v:6,u:'min',t:{k:'pace',a:'',b:''}},rec:{v:2,u:'min',t:{k:'none'}}}],cool:{v:10,t:{k:'none'}}}; }
+function woBlank(){ return {warm:{v:15,t:{k:'none'}},blocks:[],cool:{v:10,t:{k:'none'}}}; }
 function woValidate(wo){
   if(!(wo.blocks||[]).some(b=>woOn(b.work))&&!woOn(wo.warm)) return 'Add at least one step with a duration.';
   const chk=(t,name)=>{ if(!t||t.k==='none') return ''; if(t.k==='hr'){ const a=parseInt(t.a),b=t.single?a:parseInt(t.b); if(!(a>0&&b>0)) return name+(t.single?': enter the HR value.':': enter both HR values.'); if(a<60||b>230) return name+': HR looks out of range.'; } if(t.k==='pace'){ if(!woParsePace(t.a)||(!t.single&&!woParsePace(t.b))) return name+': pace must be m:ss, e.g. 3:42.'; } return ''; };
@@ -3273,7 +3273,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='3 Dec r83';
+const APP_BUILD='4 Dec r84';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
