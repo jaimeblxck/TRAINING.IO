@@ -1744,24 +1744,35 @@ function showWorkoutBuilder(init,ctx){
     const libPanel=div({});
     const lb=(l,fn)=>btn({style:{flex:'1',padding:'8px',borderRadius:'8px',border:'1px solid var(--border-btn)',background:'var(--bg-input)',color:'var(--text-dim)',fontSize:'11px'},onclick:fn},l);
     const showList=()=>{
-      libPanel.innerHTML=''; const lib=getWoLib();
-      const box=div({style:{border:'1px solid var(--border)',borderRadius:'10px',padding:'8px',marginBottom:'10px'}});
-      if(!lib.length) box.appendChild(div({style:{fontSize:'11px',color:'var(--text-mute)',padding:'4px'}},'No saved workouts yet. Build one, then tap Save to library.'));
-      lib.forEach((it,ix)=>{
-        const r=div({style:{display:'flex',alignItems:'center',gap:'8px',padding:'8px 4px',borderTop:ix?'1px solid var(--border)':'none'}});
-        const m=woTotalMin(it.wo);
-        const info=div({style:{flex:'1',cursor:'pointer'},onclick:()=>{
-          Object.keys(wo).forEach(k=>delete wo[k]); Object.assign(wo,JSON.parse(JSON.stringify(it.wo)));
-          libPanel.innerHTML=''; touch(); draw(); msg.style.color='var(--text-dim)'; msg.textContent='Loaded "'+it.name+'". Save, then send to watch.';
-        }},[div({style:{fontSize:'12px',color:'var(--text)'}},it.name),div({style:{fontSize:'10px',color:'var(--text-mute)'}},(m!=null?('about '+m+' min'):'')+((it.wo.blocks||[]).length?(' \u00b7 '+(it.wo.blocks||[]).length+' block'+((it.wo.blocks||[]).length===1?'':'s')):''))]);
-        let armed=false;
-        const del=btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px'},onclick:()=>{
-          if(!armed){ armed=true; del.textContent='Sure?'; del.style.color='#ff6b6b'; setTimeout(()=>{armed=false;del.textContent='Delete';del.style.color='var(--text-mute)';},3000); return; }
-          const l2=getWoLib(); l2.splice(ix,1); setWoLib(l2); showList();
-        }},'Delete');
-        r.appendChild(info); r.appendChild(del); box.appendChild(r);
-      });
-      libPanel.appendChild(box);
+      libPanel.innerHTML='';
+      const ov=div({class:'modal-bg',onclick:e=>{ if(e.target===ov) ov.remove(); }});
+      const sh=div({class:'modal',style:{maxHeight:'80vh',overflowY:'auto'}});
+      ov.appendChild(sh);
+      const draw2=()=>{
+        sh.innerHTML='';
+        sh.appendChild(div({class:'modal-handle'}));
+        const hd=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'10px'}});
+        hd.appendChild(div({style:{fontSize:'16px',fontFamily:"'Bebas Neue',cursive",letterSpacing:'0.06em',color:'var(--text)'}},'Workout library'));
+        hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-dim)',fontSize:'12px',padding:'6px'},onclick:()=>ov.remove()},'Close'));
+        sh.appendChild(hd);
+        const lib=getWoLib().slice().sort((x,y)=>String(x.name||'').localeCompare(String(y.name||''),undefined,{numeric:true,sensitivity:'base'}));
+        if(!lib.length) sh.appendChild(div({style:{fontSize:'11px',color:'var(--text-mute)',padding:'8px 4px'}},'No saved workouts yet. Build one, then tap Save to library.'));
+        lib.forEach((it,ix)=>{
+          const r=div({style:{display:'flex',alignItems:'center',gap:'8px',padding:'10px 4px',borderTop:ix?'1px solid var(--border)':'none'}});
+          const m=woTotalMin(it.wo); const nb=(it.wo.blocks||[]).length;
+          const info=div({style:{flex:'1',cursor:'pointer'},onclick:()=>{
+            Object.keys(wo).forEach(k=>delete wo[k]); Object.assign(wo,JSON.parse(JSON.stringify(it.wo)));
+            ov.remove(); touch(); draw(); msg.style.color='var(--text-dim)'; msg.textContent='Loaded "'+it.name+'". Save, then send to watch.';
+          }},[div({style:{fontSize:'13px',color:'var(--text)'}},it.name),div({style:{fontSize:'10px',color:'var(--text-mute)'}},(m!=null?('about '+m+' min'):'')+(nb?(' \u00b7 '+nb+' block'+(nb===1?'':'s')):''))]);
+          let armed=false;
+          const del=btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px'},onclick:()=>{
+            if(!armed){ armed=true; del.textContent='Sure?'; del.style.color='#ff6b6b'; setTimeout(()=>{armed=false;del.textContent='Delete';del.style.color='var(--text-mute)';},3000); return; }
+            setWoLib(getWoLib().filter(z=>z.id!==it.id)); draw2();
+          }},'Delete');
+          r.appendChild(info); r.appendChild(del); sh.appendChild(r);
+        });
+      };
+      draw2(); document.body.appendChild(ov);
     };
     const showSave=()=>{
       libPanel.innerHTML='';
@@ -3273,7 +3284,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='4 Dec r84';
+const APP_BUILD='4 Dec r85';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
