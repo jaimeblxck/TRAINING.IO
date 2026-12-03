@@ -1606,7 +1606,7 @@ function renderToday(){
     legs:{5:['Fresh','#00c96e'],4:['Good','#a8d800'],3:['OK','#ffd166'],2:['Heavy','#ff9f43'],1:['Wrecked','#ff6b6b']},
     mood:{5:['Sharp','#00c96e'],4:['Good','#a8d800'],3:['OK','#ffd166'],2:['Flat','#ff9f43'],1:['Empty','#ff6b6b']},
   };
-  let collapsed=!!LOG[td];
+  let collapsed=!!(LOG[td]&&(LOG[td].sleep||LOG[td].legs||LOG[td].mood));
   const summaryWrap=div({style:{marginBottom:'16px',padding:'10px 12px',background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'8px'}});
   function renderSummary(){
     summaryWrap.innerHTML='';
@@ -1652,13 +1652,13 @@ function woFmtPace(sec){ sec=Math.round(sec); return Math.floor(sec/60)+':'+('0'
 function woTarget(t){
   if(!t||t.k==='none') return '';
   if(t.k==='hr'){ const a=parseInt(t.a), b=parseInt(t.b); if(!(a>0)||!(b>0)) return ''; return Math.min(a,b)+'-'+Math.max(a,b)+'bpm'; }
-  if(t.k==='pace'){ const a=woParsePace(t.a), b=woParsePace(t.b); if(!a||!b) return ''; return woFmtPace(Math.min(a,b))+'-'+woFmtPace(Math.max(a,b))+'/km'; }
+  if(t.k==='pace'){ const a=woParsePace(t.a), b=woParsePace(t.b); if(!a||!b) return ''; return woFmtPace(Math.max(a,b))+'-'+woFmtPace(Math.min(a,b))+'/km Pace'; }
   return '';
 }
 function woDur(v,u){
   v=parseFloat(v); if(!(v>0)) return '';
   if(u==='km') return (Math.round(v*100)/100)+'km';
-  if(u==='m') return Math.round(v)+'mtr';
+  if(u==='m') return (Math.round(v)/1000)+'km';
   if(u==='sec') return Math.round(v)+'s';
   return (v===Math.round(v))?(v+'m'):(Math.round(v*60)+'s');
 }
@@ -1843,7 +1843,9 @@ function showWorkoutBuilder(init,ctx){
       if(!saved||dirty){ msg.style.color='#ffd166'; msg.textContent='Save first, then send.'; return; }
       if(!confirmT){ sendB.textContent='Tap again to confirm'; msg.style.color='var(--text-dim)'; msg.textContent='This adds the workout to your intervals.icu calendar on '+ctx.dateStr+', and Garmin picks it up from there.'; confirmT=setTimeout(()=>{confirmT=null;refreshOut();},5000); return; }
       clearTimeout(confirmT); confirmT=null; msg.style.color='var(--text-dim)'; msg.textContent='Sending...';
-      icuSendWorkout(ctx,woText(wo)).then(r=>{ ctx.eventId=r&&r.id!=null?String(r.id):ctx.eventId; if(ctx.eventId) ctx.onSent(ctx.eventId); msg.style.color='#00ff87'; msg.textContent='Sent. It should appear in intervals.icu now, and on your watch after Garmin syncs.'; refreshOut(); })
+      icuSendWorkout(ctx,woText(wo)).then(r=>{ ctx.eventId=r&&r.id!=null?String(r.id):ctx.eventId; if(ctx.eventId) ctx.onSent(ctx.eventId); const steps=r&&r.workout_doc&&r.workout_doc.steps; const okSteps=Array.isArray(steps)&&steps.length>0;
+        if(okSteps){ msg.style.color='#00ff87'; msg.textContent='Sent. intervals.icu read '+steps.length+' step block'+(steps.length===1?'':'s')+'. It reaches your watch after Garmin syncs.'; }
+        else { msg.style.color='#ff9f43'; msg.textContent='Sent, but intervals.icu kept it as plain text and built no steps, so nothing will go to the watch. Likely a target or step it could not read (HR bpm, Press lap, or a step with no target). Try removing those and Update again.'; } refreshOut(); })
         .catch(e=>{ msg.style.color='#ff6b6b'; msg.textContent=(e&&e.message&&/^(intervals|The earlier|Add|Set)/.test(e.message))?e.message:'Could not reach intervals.icu ('+((e&&e.message)||'network')+').'; refreshOut(); });
     };
     const row=div({style:{display:'flex',gap:'8px',marginTop:'4px'}}); row.appendChild(saveB); row.appendChild(sendB); sheet.appendChild(row);
@@ -3216,7 +3218,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='2 Dec r74';
+const APP_BUILD='3 Dec r76';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -6422,11 +6424,12 @@ function icuSync(days){
       const hrv=(w.hrv!=null&&w.hrv>0)?String(Math.round(w.hrv)):'';
       const rhr=(w.restingHR!=null&&w.restingHR>0)?String(Math.round(w.restingHR)):'';
       if(!hrv&&!rhr) return; seen++;
-      const e=LOG[ds]||{hrv:'',rhr:'',sleep:'',legs:'',mood:'',rpe:'',note:''};
+      const isNew=!LOG[ds];
+      const e=LOG[ds]||{hrv:'',rhr:'',sleep:'',legs:'',mood:'',rpe:'',note:'',icuOnly:true};
       let ch=false;
       if(hrv&&(!e.hrv||String(e.hrv)===String(e.icuHrv||''))){ if(String(e.hrv)!==hrv){ e.hrv=hrv; ch=true; } e.icuHrv=hrv; }
       if(rhr&&(!e.rhr||String(e.rhr)===String(e.icuRhr||''))){ if(String(e.rhr)!==rhr){ e.rhr=rhr; ch=true; } e.icuRhr=rhr; }
-      if(ch){ if(!e.ts) e.ts=Date.now(); LOG[ds]=e; n++; }
+      if(ch){ if(!e.ts&&!e.icuOnly) e.ts=Date.now(); LOG[ds]=e; n++; }
     });
     if(n) S.set(SK.log,LOG);
     ICU_LAST={t:Date.now(),msg:'Synced '+seen+' day'+(seen===1?'':'s')+' with data, '+n+' updated.',n:n};
