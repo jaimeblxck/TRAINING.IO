@@ -1653,9 +1653,10 @@ function renderToday(){
 // ============================================================
 function woParsePace(t){ const m=/^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(t||'')); return m?(+m[1])*60+(+m[2]):null; }
 function woFmtPace(sec){ sec=Math.round(sec); return Math.floor(sec/60)+':'+('0'+(sec%60)).slice(-2); }
+function woLthr(){ const v=parseInt((typeof CFG!=='undefined'&&CFG&&CFG.lthr)||165); return (v>=120&&v<=210)?v:165; }
 function woTarget(t){
   if(!t||t.k==='none') return '';
-  if(t.k==='hr'){ const a=parseInt(t.a), b=parseInt(t.b); if(t.single) return a>0?(a+'bpm'):''; if(!(a>0)||!(b>0)) return ''; return Math.min(a,b)+'-'+Math.max(a,b)+'bpm'; }
+  if(t.k==='hr'){ const a=parseInt(t.a), b=parseInt(t.b), L=woLthr(); const pc=x=>Math.round(x/L*100); if(t.single) return a>0?(pc(a)+'% LTHR'):''; if(!(a>0)||!(b>0)) return ''; return pc(Math.min(a,b))+'-'+pc(Math.max(a,b))+'% LTHR'; }
   if(t.k==='pace'){ const a=woParsePace(t.a), b=woParsePace(t.b); if(t.single) return a?(woFmtPace(a)+'/km Pace'):''; if(!a||!b) return ''; return woFmtPace(Math.max(a,b))+'-'+woFmtPace(Math.min(a,b))+'/km Pace'; }
   return '';
 }
@@ -3284,7 +3285,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='4 Dec r85';
+const APP_BUILD='6 Dec r86';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -6593,10 +6594,12 @@ function renderSettings(){
   icuIdI.setAttribute('autocapitalize','off'); icuIdI.setAttribute('autocomplete','off'); icuKeyI.setAttribute('autocomplete','off');
   icuCard.appendChild(div({},[lbl('Athlete ID'),icuIdI]));
   icuCard.appendChild(div({},[lbl('API key'),icuKeyI]));
+  const icuLthrI=inp({class:'inp',type:'number',value:String(woLthr()),placeholder:'165'});
+  icuCard.appendChild(div({},[lbl('Threshold HR (LTHR) - must match intervals.icu Sport Settings, Run'),icuLthrI]));
   const icuMsg=div({style:{fontSize:'10px',color:'var(--text-dim)',lineHeight:'1.6',minHeight:'14px',whiteSpace:'pre-wrap'}},ICU_LAST.msg||(icuConfigured()?'Connected.':''));
   const icuRow=div({style:{display:'flex',gap:'8px'}});
   const showErr=e=>{ icuMsg.style.color='#ff6b6b'; icuMsg.textContent=(e&&e.message&&e.message.indexOf('intervals.icu')===0)?e.message:'Could not reach intervals.icu from the app ('+((e&&e.message)||'network')+'). Check your connection; if it persists the browser may be blocking the request.'; };
-  const saveIcu=()=>{ CFG.icuId=icuIdI.value.trim(); S.set(SK.cfg,CFG); try{ localStorage.setItem(ICU_KEY_STORE,icuKeyI.value.trim()); }catch(e){} };
+  const saveIcu=()=>{ CFG.icuId=icuIdI.value.trim(); { const lv=parseInt(icuLthrI.value); if(lv>=120&&lv<=210) CFG.lthr=lv; } S.set(SK.cfg,CFG); try{ localStorage.setItem(ICU_KEY_STORE,icuKeyI.value.trim()); }catch(e){} };
   icuRow.appendChild(btn({class:'btn',style:{flex:'2'},onclick:()=>{
     saveIcu(); if(!icuConfigured()){ icuMsg.style.color='#ff6b6b'; icuMsg.textContent='Enter both the athlete ID and API key.'; return; }
     icuMsg.style.color='var(--text-dim)'; icuMsg.textContent='Testing...';
