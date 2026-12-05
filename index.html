@@ -1654,6 +1654,11 @@ function renderToday(){
 function woParsePace(t){ const m=/^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(t||'')); return m?(+m[1])*60+(+m[2]):null; }
 function woFmtPace(sec){ sec=Math.round(sec); return Math.floor(sec/60)+':'+('0'+(sec%60)).slice(-2); }
 function woLthr(){ const v=parseInt((typeof CFG!=='undefined'&&CFG&&CFG.lthr)||165); return (v>=120&&v<=210)?v:165; }
+function woMaxHr(){ const v=parseInt((typeof CFG!=='undefined'&&CFG&&CFG.maxhr)||187); return (v>=150&&v<=230)?v:187; }
+function woAet(){ const v=parseInt((typeof CFG!=='undefined'&&CFG&&CFG.aet)||143); return (v>=100&&v<=200)?v:143; }
+function woZones(){ const a=woAet(), l=woLthr(), m=woMaxHr(); return [a-10,a,l-8,l,m]; }
+function woZonesOk(){ const z=woZones(); for(let i=1;i<z.length;i++){ if(!(z[i]>z[i-1])) return false; } return true; }
+function woZonesText(){ const z=woZones(); return 'Z1 to '+z[0]+'  Z2 '+(z[0]+1)+'-'+z[1]+'  Z3 '+(z[1]+1)+'-'+z[2]+'  Z4 '+(z[2]+1)+'-'+z[3]+'  Z5 '+(z[3]+1)+'+ (max '+z[4]+')'; }
 function woTarget(t){
   if(!t||t.k==='none') return '';
   if(t.k==='hr'){ const a=parseInt(t.a), b=parseInt(t.b), L=woLthr(); const pc=x=>Math.round(x/L*100); if(t.single) return a>0?(pc(a)+'% LTHR'):''; if(!(a>0)||!(b>0)) return ''; return pc(Math.min(a,b))+'-'+pc(Math.max(a,b))+'% LTHR'; }
@@ -3285,7 +3290,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='6 Dec r86';
+const APP_BUILD='6 Dec r88';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -6481,6 +6486,22 @@ function icuFetchWellness(oldest,newest){
   });
 }
 // Fills HRV/RHR from intervals.icu. Values you typed yourself are never overwritten.
+let ICU_LTHR_NOTE='';
+function icuSportUrl(){ return 'https://intervals.icu/api/v1/athlete/'+encodeURIComponent(icuId())+'/sport-settings/Run'; }
+function icuAuthH(json){ const h={'Authorization':'Basic '+btoa('API_KEY:'+icuKey()),'Accept':'application/json'}; if(json) h['Content-Type']='application/json'; return h; }
+function icuPullLthr(){
+  return fetch(icuSportUrl(),{headers:icuAuthH(false)}).then(r=>{
+    if(!r.ok) throw new Error('intervals.icu returned '+r.status+' reading sport settings.');
+    return r.json();
+  }).then(j=>{ const v=parseInt(j&&j.lthr), m=parseInt(j&&j.max_hr); let ch=false; if(v>=120&&v<=210&&v!==woLthr()){ CFG.lthr=v; ch=true; } if(m>=150&&m<=230&&m!==woMaxHr()){ CFG.maxhr=m; ch=true; } if(ch) S.set(SK.cfg,CFG); return v; });
+}
+function icuPushLthr(v){
+  return fetch(icuSportUrl(),{method:'PUT',headers:icuAuthH(true),body:JSON.stringify({lthr:woLthr(),max_hr:woMaxHr(),hr_zones:woZones(),hr_zone_names:['Z1','Z2','Z3','Z4','Z5']})}).then(r=>{
+    if(r.status===401||r.status===403) throw new Error('intervals.icu would not let this key change sport settings ('+r.status+').');
+    if(!r.ok) throw new Error('intervals.icu returned '+r.status+' updating HR settings.');
+    return r.json();
+  });
+}
 function icuSync(days){
   const td=today(); const from=dAdd(td,-(Math.max(1,days||7)-1));
   return icuFetchWellness(from,td).then(rows=>{
@@ -6500,6 +6521,7 @@ function icuSync(days){
     });
     if(n) S.set(SK.log,LOG);
     ICU_LAST={t:Date.now(),msg:'Synced '+seen+' day'+(seen===1?'':'s')+' with data, '+n+' updated.',n:n};
+    icuPullLthr().catch(()=>{});
     return {n:n,seen:seen,rows:rows};
   });
 }
@@ -6595,23 +6617,32 @@ function renderSettings(){
   icuCard.appendChild(div({},[lbl('Athlete ID'),icuIdI]));
   icuCard.appendChild(div({},[lbl('API key'),icuKeyI]));
   const icuLthrI=inp({class:'inp',type:'number',value:String(woLthr()),placeholder:'165'});
-  icuCard.appendChild(div({},[lbl('Threshold HR (LTHR) - must match intervals.icu Sport Settings, Run'),icuLthrI]));
+  icuCard.appendChild(div({style:{fontSize:'11px',fontWeight:'700',color:'var(--text)',marginTop:'6px'}},'Heart rate zones (sent to intervals.icu, Run)'));
+  const icuAetI=inp({class:'inp',type:'number',value:String(woAet()),placeholder:'143'});
+  const icuMaxI=inp({class:'inp',type:'number',value:String(woMaxHr()),placeholder:'187'});
+  const zonesTxt=div({style:{fontSize:'10px',color:'var(--text-dim)',lineHeight:'1.6'}},woZonesText());
+  const refreshZ=()=>{ const sv=[CFG.aet,CFG.lthr,CFG.maxhr]; const a=parseInt(icuAetI.value), l=parseInt(icuLthrI.value), m=parseInt(icuMaxI.value); CFG.aet=a; CFG.lthr=l; CFG.maxhr=m; zonesTxt.textContent=woZonesOk()?woZonesText():'Zones need AeT < LTHR < max HR (and LTHR at least 8 above AeT).'; CFG.aet=sv[0]; CFG.lthr=sv[1]; CFG.maxhr=sv[2]; };
+  [icuAetI,icuLthrI,icuMaxI].forEach(i=>i.addEventListener('input',refreshZ));
+  icuCard.appendChild(div({},[lbl('Aerobic threshold HR (AeT) - top of Z2'),icuAetI]));
+  icuCard.appendChild(div({},[lbl('Threshold HR (LTHR) - top of Z4'),icuLthrI]));
+  icuCard.appendChild(div({},[lbl('Max HR - top of Z5'),icuMaxI]));
+  icuCard.appendChild(zonesTxt);
   const icuMsg=div({style:{fontSize:'10px',color:'var(--text-dim)',lineHeight:'1.6',minHeight:'14px',whiteSpace:'pre-wrap'}},ICU_LAST.msg||(icuConfigured()?'Connected.':''));
   const icuRow=div({style:{display:'flex',gap:'8px'}});
   const showErr=e=>{ icuMsg.style.color='#ff6b6b'; icuMsg.textContent=(e&&e.message&&e.message.indexOf('intervals.icu')===0)?e.message:'Could not reach intervals.icu from the app ('+((e&&e.message)||'network')+'). Check your connection; if it persists the browser may be blocking the request.'; };
-  const saveIcu=()=>{ CFG.icuId=icuIdI.value.trim(); { const lv=parseInt(icuLthrI.value); if(lv>=120&&lv<=210) CFG.lthr=lv; } S.set(SK.cfg,CFG); try{ localStorage.setItem(ICU_KEY_STORE,icuKeyI.value.trim()); }catch(e){} };
+  const saveIcu=()=>{ let lch=false; CFG.icuId=icuIdI.value.trim(); { const o=[woAet(),woLthr(),woMaxHr()]; const av=parseInt(icuAetI.value), lv=parseInt(icuLthrI.value), mv=parseInt(icuMaxI.value); if(av>=100&&av<=200) CFG.aet=av; if(lv>=120&&lv<=210) CFG.lthr=lv; if(mv>=150&&mv<=230) CFG.maxhr=mv; lch=(o[0]!==woAet()||o[1]!==woLthr()||o[2]!==woMaxHr()); if(lch&&!woZonesOk()){ CFG.aet=o[0]; CFG.lthr=o[1]; CFG.maxhr=o[2]; lch=false; } } S.set(SK.cfg,CFG); try{ localStorage.setItem(ICU_KEY_STORE,icuKeyI.value.trim()); }catch(e){} return lch; };
   icuRow.appendChild(btn({class:'btn',style:{flex:'2'},onclick:()=>{
-    saveIcu(); if(!icuConfigured()){ icuMsg.style.color='#ff6b6b'; icuMsg.textContent='Enter both the athlete ID and API key.'; return; }
+    const lch=saveIcu(); if(!icuConfigured()){ icuMsg.style.color='#ff6b6b'; icuMsg.textContent='Enter both the athlete ID and API key.'; return; }
     icuMsg.style.color='var(--text-dim)'; icuMsg.textContent='Testing...';
-    icuSync(30).then(r=>{
+    (lch?icuPushLthr().then(()=>{ICU_LTHR_NOTE='\nHR zones sent to intervals.icu: '+woZonesText();},e=>{ICU_LTHR_NOTE='\nHR zones not sent: '+e.message;}):Promise.resolve()).then(()=>icuSync(30)).then(r=>{
       const last=r.rows.filter(w=>w.hrv!=null||w.restingHR!=null).slice(-1)[0];
       icuMsg.style.color='#00ff87';
-      icuMsg.textContent='Connected. Imported the last 30 days: '+ICU_LAST.msg+(last?'\nLatest: '+last.id+'  HRV '+(last.hrv!=null?last.hrv:'-')+'  RHR '+(last.restingHR!=null?last.restingHR:'-'):'\nNo HRV or RHR found yet. Check wellness sync in intervals.icu.')+'\nFields returned: '+(r.rows[0]?Object.keys(r.rows[0]).filter(k=>r.rows[0][k]!=null).slice(0,14).join(', '):'none');
+      icuMsg.textContent='Connected. Imported the last 30 days: '+ICU_LAST.msg+(last?'\nLatest: '+last.id+'  HRV '+(last.hrv!=null?last.hrv:'-')+'  RHR '+(last.restingHR!=null?last.restingHR:'-'):'\nNo HRV or RHR found yet. Check wellness sync in intervals.icu.')+ICU_LTHR_NOTE+'\nFields returned: '+(r.rows[0]?Object.keys(r.rows[0]).filter(k=>r.rows[0][k]!=null).slice(0,14).join(', '):'none');
     }).catch(showErr);
   }},'Save and test'));
   icuRow.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:()=>{
-    saveIcu(); icuMsg.style.color='var(--text-dim)'; icuMsg.textContent='Syncing...';
-    icuSync(7).then(()=>{ icuMsg.style.color='#00ff87'; icuMsg.textContent=ICU_LAST.msg; }).catch(showErr);
+    const lch2=saveIcu(); icuMsg.style.color='var(--text-dim)'; icuMsg.textContent='Syncing...';
+    (lch2?icuPushLthr().then(()=>{ICU_LTHR_NOTE='\nHR zones sent to intervals.icu: '+woZonesText();},e=>{ICU_LTHR_NOTE='\nHR zones not sent: '+e.message;}):Promise.resolve()).then(()=>icuSync(7)).then(()=>{ icuMsg.style.color='#00ff87'; icuMsg.textContent=ICU_LAST.msg+(lch2?ICU_LTHR_NOTE:''); }).catch(showErr);
   }},'Sync now'));
   icuCard.appendChild(icuRow);
   icuCard.appendChild(icuMsg);
