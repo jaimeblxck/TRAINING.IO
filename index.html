@@ -1674,20 +1674,20 @@ function woDur(v,u){
 }
 function woOn(st){ return !!st&&(st.u==='lap'||parseFloat(st.v)>0); }
 function woNote(n){ return String(n||'').replace(/[^A-Za-z .,'!?\/&()-]/g,' ').replace(/\s+/g,' ').trim().slice(0,40); }
-function woStepLine(st){
+function woStepLine(st,inten){
   let lap=!!st.lap;
   if(st.u==='lap'){ lap=true; st=Object.assign({},st,{u:'min',v:(parseFloat(st.v)>0?st.v:10)}); }
   const nt=woNote(st.note), pf=(lap?'Press lap ':'')+(nt?nt+' ':'');
   const d=woDur(st.v,st.u); if(!d) return ''; const t=woTarget(st.t);
-  return '- '+pf+d+(t?' '+t:'');
+  return '- '+pf+d+(t?' '+t:'')+((st.int||inten)?' intensity='+(st.int||inten):'');
 }
 function woText(wo){
   const L=[];
   if(woOn(wo.warm)){ L.push('Warmup'); L.push(woStepLine({v:wo.warm.v,u:wo.warm.u||'min',t:wo.warm.t,note:wo.warm.note,lap:wo.warm.lap})); L.push(''); }
   (wo.blocks||[]).forEach((b,i)=>{
-    const w=woStepLine(b.work); if(!w) return;
+    const w=woStepLine(b.work,'active'); if(!w) return;
     const reps=Math.max(1,parseInt(b.reps)||1);
-    const nm=woNote(b.note)||(i===0?'Main set':'Set '+(i+1)), r=b.rec?woStepLine(b.rec):'';
+    const nm=woNote(b.note)||(i===0?'Main set':'Set '+(i+1)), r=b.rec?woStepLine(b.rec,'rest'):'';
     if(b.single){ L.push(woNote(b.note)||'Step'); L.push(w); L.push(''); return; }
     if(false){
       const n=reps-1;
@@ -1860,7 +1860,9 @@ function showWorkoutBuilder(init,ctx){
       const r=div({style:{display:'flex',gap:'8px',margin:'6px 0'}});
       r.appendChild(div({style:{flex:'1'}},[num(st.v,v=>st.v=v,'0')]));
       r.appendChild(div({style:{flex:'2.2'}},[seg([['min','Min'],['sec','Sec'],['km','Km'],['m','M']],st.u||'min',k=>{st.u=k;touch();redraw();})]));
-      w.appendChild(r); w.appendChild(lapUi(st,redraw)); w.appendChild(targetUi(st.t,redraw)); w.appendChild(noteUi(st)); return w;
+      w.appendChild(r);
+      { const defI=(label==='Recovery')?'rest':'active'; w.appendChild(div({style:{margin:'6px 0'}},[seg([['active','Work step'],['rest','Recovery step']],st.int||defI,k=>{st.int=k;touch();redraw();})])); }
+      w.appendChild(lapUi(st,redraw)); w.appendChild(targetUi(st.t,redraw)); w.appendChild(noteUi(st)); return w;
     };
     const draw=()=>{
       body.innerHTML='';
@@ -3290,7 +3292,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='6 Dec r88';
+const APP_BUILD='8 Dec r90';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
