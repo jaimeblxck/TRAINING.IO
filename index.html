@@ -3292,7 +3292,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='8 Dec r90';
+const APP_BUILD='10 Dec r91';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -6504,6 +6504,50 @@ function icuPushLthr(v){
     return r.json();
   });
 }
+function icuActType(t){ const m={Run:'easy',TrailRun:'easy',VirtualRun:'easy',WeightTraining:'strength',Walk:'walk',Hike:'walk',Ride:'ride',VirtualRide:'ride',MountainBikeRide:'ride',GravelRide:'ride',EBikeRide:'ride'}; return m[t]||''; }
+// Pull finished activities (Garmin via intervals.icu) into the plan: fills planned sessions, adds unplanned ones, never overwrites values you already logged.
+function icuImportActs(days){
+  const td=today(), from=dAdd(td,-(Math.max(1,days||7)-1));
+  const url='https://intervals.icu/api/v1/athlete/'+encodeURIComponent(icuId())+'/activities?oldest='+from+'&newest='+td+'&fields=id,start_date_local,type,name,distance,moving_time,total_elevation_gain,average_heartrate,source';
+  return fetch(url,{headers:icuAuthH(false)}).then(r=>{
+    if(r.status===401||r.status===403) throw new Error('intervals.icu would not let this key read activities ('+r.status+').');
+    if(!r.ok) throw new Error('intervals.icu returned '+r.status+' reading activities.');
+    return r.json();
+  }).then(list=>{
+    if(!Array.isArray(list)) throw new Error('Unexpected activities response from intervals.icu.');
+    const byDay={}; let seen=0, empty=0;
+    list.forEach(a=>{
+      const ty=icuActType(a.type); if(!ty) return;
+      const mt=+a.moving_time||0; if(!(mt>0)){ empty++; return; }
+      const ds=String(a.start_date_local||'').slice(0,10); if(!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return;
+      seen++; (byDay[ds]=byDay[ds]||[]).push({iid:String(a.id),ty:ty,name:a.name||'',km:(+a.distance||0)/1000,vert:+a.total_elevation_gain||0,hrs:mt/3600,hr:+a.average_heartrate||0,st:String(a.start_date_local)});
+    });
+    let filled=0, added=0, tagged=0; const tw=totalWeeks();
+    Object.keys(byDay).forEach(ds=>{
+      const wIdx=weekIdxOfDate(ds); if(wIdx<0||wIdx>=tw) return;
+      const dIdx=(new Date(ds+'T12:00:00').getDay()+6)%7;
+      const cur=getDayActivities(wIdx,dIdx).filter(a=>a.type!=='rest').map(a=>JSON.parse(JSON.stringify(a)));
+      let changed=false;
+      byDay[ds].sort((p,q)=>p.st<q.st?-1:1).forEach(x=>{
+        if(cur.some(a=>a.iid===x.iid||a.sid===x.iid)) return;
+        const compat=a=>(a.type||'easy')===x.ty||(isRunT(a.type||'easy')&&isRunT(x.ty));
+        const dist=isRunT(x.ty)||x.ty==='walk';
+        const eq=cur.findIndex(a=>{ if(!a.completed||a.iid||!compat(a)) return false; const e=actEffective(a);
+          if(dist&&x.km>0&&e.km>0) return Math.abs(e.km-x.km)/Math.max(e.km,x.km)<=0.05;
+          return x.hrs>0&&e.hrs>0&&Math.abs(e.hrs-x.hrs)/Math.max(e.hrs,x.hrs)<=0.05; });
+        if(eq>=0){ cur[eq].iid=x.iid; tagged++; changed=true; return; }
+        let best=-1, bd=1e9;
+        cur.forEach((a,i)=>{ if(a.completed||!compat(a)) return; const pk=parseFloat(a.planned&&a.planned.km)||0; const d=(dist&&pk>0)?Math.abs(pk-x.km):0; if(d<bd){ bd=d; best=i; } });
+        const fill=a=>{ a.completed=true; a.actualKm=String(Math.round(x.km*100)/100); a.actualVert=String(Math.round(x.vert)); a.actualHrs=String(Math.round(x.hrs*1000)/1000); a.iid=x.iid; if(x.hr&&!a.note) a.note='Avg HR '+Math.round(x.hr)+' bpm'; a.ts=Date.now(); };
+        if(best>=0){ fill(cur[best]); filled++; }
+        else{ const a={id:newActId(),label:x.name||SESSION_LABELS[x.ty]||x.ty,type:x.ty,actualKm:'',actualVert:'',actualHrs:'',perf:'',exec:'',note:'',completed:false,ts:Date.now(),planned:{km:0,vert:0,hrs:0}}; cur.push(a); fill(a); added++; }
+        changed=true;
+      });
+      if(changed) saveDayActivities(wIdx,dIdx,cur);
+    });
+    return {seen:seen,empty:empty,filled:filled,added:added,tagged:tagged,total:list.length};
+  });
+}
 function icuSync(days){
   const td=today(); const from=dAdd(td,-(Math.max(1,days||7)-1));
   return icuFetchWellness(from,td).then(rows=>{
@@ -6524,6 +6568,7 @@ function icuSync(days){
     if(n) S.set(SK.log,LOG);
     ICU_LAST={t:Date.now(),msg:'Synced '+seen+' day'+(seen===1?'':'s')+' with data, '+n+' updated.',n:n};
     icuPullLthr().catch(()=>{});
+    icuImportActs(10).catch(()=>{});
     return {n:n,seen:seen,rows:rows};
   });
 }
@@ -6647,6 +6692,13 @@ function renderSettings(){
     (lch2?icuPushLthr().then(()=>{ICU_LTHR_NOTE='\nHR zones sent to intervals.icu: '+woZonesText();},e=>{ICU_LTHR_NOTE='\nHR zones not sent: '+e.message;}):Promise.resolve()).then(()=>icuSync(7)).then(()=>{ icuMsg.style.color='#00ff87'; icuMsg.textContent=ICU_LAST.msg+(lch2?ICU_LTHR_NOTE:''); }).catch(showErr);
   }},'Sync now'));
   icuCard.appendChild(icuRow);
+  const icuActBtn=btn({class:'btn-ghost',style:{width:'100%',marginTop:'8px'},onclick:()=>{
+    saveIcu(); if(!icuConfigured()){ icuMsg.style.color='#ff6b6b'; icuMsg.textContent='Enter both the athlete ID and API key.'; return; }
+    icuMsg.style.color='var(--text-dim)'; icuMsg.textContent='Importing activities...';
+    icuImportActs(14).then(r=>{ icuMsg.style.color='#00ff87';
+      icuMsg.textContent='Last 14 days: intervals.icu returned '+r.total+' activities ('+r.seen+' usable, '+r.empty+' without data). Filled '+r.filled+' planned sessions, added '+r.added+', matched '+r.tagged+' already logged.'+(r.total&&!r.seen?'\nNothing usable came back: those activities may come from Strava, which intervals.icu does not share through its API.':''); }).catch(showErr);
+  }},'Import runs from intervals.icu (last 14 days)');
+  icuCard.appendChild(icuActBtn);
   icuCard.appendChild(icuMsg);
   if(icuConfigured()) icuCard.appendChild(btn({class:'btn-ghost',style:{fontSize:'10px'},onclick:()=>{ delete CFG.icuId; S.set(SK.cfg,CFG); try{ localStorage.removeItem(ICU_KEY_STORE); }catch(e){} render(); }},'Disconnect'));
   cards.icu=icuCard;
