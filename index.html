@@ -1353,6 +1353,7 @@ function renderToday(){
   const todaySess=dIdx>=0?getSession(wIdx,dIdx):null;
   const todayRun=dIdx>=0?getRunLog(wIdx,dIdx):null;
   wrap.appendChild(buildBlockProgress(true));
+  wrap.appendChild(buildIcuToday());
 
   // State held in closure vars updated by inputs
   let hrv=saved.hrv||'', rhr=saved.rhr||'', sleep=saved.sleep||'';
@@ -3292,7 +3293,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='10 Dec r91';
+const APP_BUILD='10 Dec r92';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -6538,7 +6539,7 @@ function icuImportActs(days){
         if(eq>=0){ cur[eq].iid=x.iid; tagged++; changed=true; return; }
         let best=-1, bd=1e9;
         cur.forEach((a,i)=>{ if(a.completed||!compat(a)) return; const pk=parseFloat(a.planned&&a.planned.km)||0; const d=(dist&&pk>0)?Math.abs(pk-x.km):0; if(d<bd){ bd=d; best=i; } });
-        const fill=a=>{ a.completed=true; a.actualKm=String(Math.round(x.km*100)/100); a.actualVert=String(Math.round(x.vert)); a.actualHrs=String(Math.round(x.hrs*1000)/1000); a.iid=x.iid; if(x.hr&&!a.note) a.note='Avg HR '+Math.round(x.hr)+' bpm'; a.ts=Date.now(); };
+        const fill=a=>{ a.completed=true; a.actualKm=String(Math.round(x.km*100)/100); a.actualVert=String(Math.round(x.vert)); a.actualHrs=String(Math.round(x.hrs*1000)/1000); a.iid=x.iid; if(x.hr&&!a.note) a.note='Avg HR '+Math.round(x.hr)+' bpm'; if(x.ty!=='walk'&&!a.exec) a.rate=true; a.ts=Date.now(); };
         if(best>=0){ fill(cur[best]); filled++; }
         else{ const a={id:newActId(),label:x.name||SESSION_LABELS[x.ty]||x.ty,type:x.ty,actualKm:'',actualVert:'',actualHrs:'',perf:'',exec:'',note:'',completed:false,ts:Date.now(),planned:{km:0,vert:0,hrs:0}}; cur.push(a); fill(a); added++; }
         changed=true;
@@ -6547,6 +6548,42 @@ function icuImportActs(days){
     });
     return {seen:seen,empty:empty,filled:filled,added:added,tagged:tagged,total:list.length};
   });
+}
+function icuPendingRatings(){
+  const out=[]; const td=today(), tw=totalWeeks();
+  for(let i=0;i<8;i++){ const ds=dAdd(td,-i); const w=weekIdxOfDate(ds); if(w<0||w>=tw) continue; const d=(new Date(ds+'T12:00:00').getDay()+6)%7;
+    getDayActivities(w,d).forEach(a=>{ if(a.rate&&a.completed&&!a.exec) out.push({ds:ds,w:w,d:d,id:a.id,a:a}); }); }
+  return out;
+}
+function buildIcuToday(){
+  const wrap=div({}); if(!icuConfigured()) return wrap;
+  const row=div({style:{display:'flex',alignItems:'center',gap:'10px',margin:'0 0 10px'}});
+  const msg=div({style:{flex:'1',fontSize:'10px',color:'var(--text-mute)',lineHeight:'1.5'}},ICU_LAST.msg||'');
+  const b=btn({class:'btn-ghost',style:{fontSize:'11px',padding:'8px 12px',whiteSpace:'nowrap'},onclick:()=>{
+    b.textContent='Syncing...'; msg.style.color='var(--text-mute)';
+    icuSync(7).then(()=>{ render(); }).catch(e=>{ b.textContent='Sync intervals.icu'; msg.style.color='#ff6b6b'; msg.textContent=(e&&e.message&&e.message.indexOf('intervals.icu')===0)?e.message:'Could not reach intervals.icu. Check your connection.'; });
+  }},'Sync intervals.icu');
+  row.appendChild(b); row.appendChild(msg); wrap.appendChild(row);
+  icuPendingRatings().forEach(p=>{
+    const st={exec:'',perf:''};
+    const card=div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'12px',marginBottom:'10px'}});
+    const km=parseFloat(p.a.actualKm)||0;
+    card.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.12em',color:'var(--text-mute)',marginBottom:'4px'}},'HOW DID IT GO?'));
+    card.appendChild(div({style:{fontSize:'13px',color:'var(--text)',marginBottom:'8px'}},(p.a.label||SESSION_LABELS[p.a.type]||'Session')+' \u00b7 '+p.ds.slice(5)+(km>0?' \u00b7 '+km.toFixed(1)+' km':'')));
+    const mk=(title,vals,key)=>{
+      const r=div({style:{display:'flex',gap:'4px',margin:'4px 0 8px'}});
+      const draw=()=>{ r.innerHTML=''; vals.forEach(v=>{ const on=st[key]===v[0]; r.appendChild(btn({style:{flex:'1',padding:'8px 0',fontSize:'11px',borderRadius:'6px',border:'1px solid '+(on?'var(--text)':'var(--border)'),background:on?'var(--text)':'var(--bg-input)',color:on?'var(--bg)':'var(--text)',fontWeight:on?'700':'400'},onclick:()=>{ st[key]=on?'':v[0]; draw(); }},v[1])); }); };
+      draw(); card.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.1em',color:'var(--text-dim)'}},title)); card.appendChild(r);
+    };
+    mk('RPE (1 easy, 10 maximal)',[1,2,3,4,5,6,7,8,9,10].map(n=>[String(n),String(n)]),'exec');
+    mk('PERFORMANCE vs PLAN',[['1','Poor'],['2','Below'],['3','Met'],['4','Solid'],['5','Beat']],'perf');
+    const fin=(save)=>{ const acts=getDayActivities(p.w,p.d); const a=acts.find(x=>x.id===p.id); if(a){ if(save){ if(st.exec) a.exec=st.exec; if(st.perf) a.perf=st.perf; } delete a.rate; saveDayActivities(p.w,p.d,acts); } render(); };
+    const br=div({style:{display:'flex',gap:'8px'}});
+    br.appendChild(btn({class:'btn',style:{flex:'2'},onclick:()=>{ if(!st.exec&&!st.perf) return; fin(true); }},'Save'));
+    br.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:()=>fin(false)},'Skip'));
+    card.appendChild(br); wrap.appendChild(card);
+  });
+  return wrap;
 }
 function icuSync(days){
   const td=today(); const from=dAdd(td,-(Math.max(1,days||7)-1));
@@ -6568,8 +6605,10 @@ function icuSync(days){
     if(n) S.set(SK.log,LOG);
     ICU_LAST={t:Date.now(),msg:'Synced '+seen+' day'+(seen===1?'':'s')+' with data, '+n+' updated.',n:n};
     icuPullLthr().catch(()=>{});
-    icuImportActs(10).catch(()=>{});
-    return {n:n,seen:seen,rows:rows};
+    return icuImportActs(10).catch(()=>null).then(ia=>{
+      if(ia&&(ia.filled||ia.added)) ICU_LAST.msg+=' Activities: '+(ia.filled?ia.filled+' filled':'')+(ia.filled&&ia.added?', ':'')+(ia.added?ia.added+' added':'')+'.';
+      return {n:n,seen:seen,rows:rows};
+    });
   });
 }
 function icuAuto(force){
