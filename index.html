@@ -1353,7 +1353,7 @@ function renderToday(){
   const todaySess=dIdx>=0?getSession(wIdx,dIdx):null;
   const todayRun=dIdx>=0?getRunLog(wIdx,dIdx):null;
   wrap.appendChild(buildBlockProgress(true));
-  wrap.appendChild(buildIcuToday());
+  wrap.appendChild(buildIcuToday(!(todaySess||(dIdx>=0&&getDayActivities(wIdx,dIdx).length>0))));
 
   // State held in closure vars updated by inputs
   let hrv=saved.hrv||'', rhr=saved.rhr||'', sleep=saved.sleep||'';
@@ -1391,6 +1391,7 @@ function renderToday(){
     if(doneCount>0){
       hdrRow.appendChild(span({style:{fontSize:'9px',color:'#00ff87',fontWeight:'700',background:'#00ff8720',padding:'2px 6px',borderRadius:'4px',border:'1px solid #00ff8740'}},doneCount+'/'+allTodayActs.length+' done'));
     }
+    { const sb=icuSyncButton(); if(sb) hdrRow.appendChild(sb); }
     sessCard.appendChild(hdrRow);
 
     if(hasActs){
@@ -3293,7 +3294,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='10 Dec r92';
+const APP_BUILD='10 Dec r94';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -6555,15 +6556,28 @@ function icuPendingRatings(){
     getDayActivities(w,d).forEach(a=>{ if(a.rate&&a.completed&&!a.exec) out.push({ds:ds,w:w,d:d,id:a.id,a:a}); }); }
   return out;
 }
-function buildIcuToday(){
+let ICU_BTN={s:'',t:0,el:null};
+function icuSyncStyle(b){
+  const st=(ICU_BTN.s&&Date.now()-ICU_BTN.t<5000)?ICU_BTN.s:'';
+  const col=st==='ok'?'#00ff87':(st==='fail'?'#ff6b6b':'var(--text-dim)');
+  b.textContent=st==='ok'?'Synced':(st==='fail'?'Fail':'Sync');
+  b.style.color=col; b.style.background=st==='ok'?'#00ff8720':(st==='fail'?'#ff6b6b20':'transparent');
+  b.style.border='1px solid '+(st==='ok'?'#00ff8740':(st==='fail'?'#ff6b6b40':'var(--border-btn)'));
+}
+function icuSyncButton(){
+  if(!icuConfigured()) return null;
+  const b=btn({style:{fontSize:'9px',fontWeight:'700',padding:'2px 8px',borderRadius:'4px',letterSpacing:'0.04em',cursor:'pointer'},onclick:()=>{
+    if(b.dataset.busy) return; b.dataset.busy='1'; b.textContent='Syncing';
+    icuSync(7).then(()=>{ ICU_BTN.s='ok'; },()=>{ ICU_BTN.s='fail'; }).then(()=>{
+      ICU_BTN.t=Date.now(); render();
+      setTimeout(()=>{ const e=ICU_BTN.el; if(e&&e.isConnected) icuSyncStyle(e); },5100);
+    });
+  }},'Sync');
+  ICU_BTN.el=b; icuSyncStyle(b); return b;
+}
+function buildIcuToday(showBar){
   const wrap=div({}); if(!icuConfigured()) return wrap;
-  const row=div({style:{display:'flex',alignItems:'center',gap:'10px',margin:'0 0 10px'}});
-  const msg=div({style:{flex:'1',fontSize:'10px',color:'var(--text-mute)',lineHeight:'1.5'}},ICU_LAST.msg||'');
-  const b=btn({class:'btn-ghost',style:{fontSize:'11px',padding:'8px 12px',whiteSpace:'nowrap'},onclick:()=>{
-    b.textContent='Syncing...'; msg.style.color='var(--text-mute)';
-    icuSync(7).then(()=>{ render(); }).catch(e=>{ b.textContent='Sync intervals.icu'; msg.style.color='#ff6b6b'; msg.textContent=(e&&e.message&&e.message.indexOf('intervals.icu')===0)?e.message:'Could not reach intervals.icu. Check your connection.'; });
-  }},'Sync intervals.icu');
-  row.appendChild(b); row.appendChild(msg); wrap.appendChild(row);
+  if(showBar){ const row=div({style:{display:'flex',justifyContent:'flex-end',margin:'0 0 10px'}}); row.appendChild(icuSyncButton()); wrap.appendChild(row); }
   icuPendingRatings().forEach(p=>{
     const st={exec:'',perf:''};
     const card=div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'12px',marginBottom:'10px'}});
@@ -6584,6 +6598,28 @@ function buildIcuToday(){
     card.appendChild(br); wrap.appendChild(card);
   });
   return wrap;
+}
+function showIcuHelp(){
+  coachSheet('Connect intervals.icu',(sheet,close)=>{
+    const H=t=>div({style:{fontSize:'10px',letterSpacing:'0.12em',color:'var(--text)',fontWeight:'700',margin:'14px 0 4px'}},t);
+    const P=t=>div({style:{fontSize:'11.5px',color:'var(--text-dim)',lineHeight:'1.65',whiteSpace:'pre-wrap'}},t);
+    sheet.appendChild(P('Connect once and Trail OS keeps itself in sync: HRV and resting HR, finished activities, HR zones, and structured workouts sent to your watch.'));
+    sheet.appendChild(H('1. GET AN INTERVALS.ICU ACCOUNT'));
+    sheet.appendChild(P('Sign up free at intervals.icu if you do not have one.'));
+    sheet.appendChild(H('2. CONNECT YOUR WATCH ACCOUNT'));
+    sheet.appendChild(P('In intervals.icu open Settings, then Connections, then Garmin and sign in (use the matching option for other brands).\nTick: download activities, download wellness (HRV, resting HR, sleep), and upload planned workouts. Without the last one, workouts you send will not reach your watch.\nConnect Garmin directly, not only through Strava: intervals.icu does not share Strava activities with other apps.'));
+    sheet.appendChild(H('3. COPY YOUR ATHLETE ID AND API KEY'));
+    sheet.appendChild(P('In intervals.icu open Settings and scroll to Developer Settings.\nAthlete ID looks like i12345.\nTap Generate API key, then copy it.'));
+    sheet.appendChild(H('4. PASTE THEM INTO TRAIL OS'));
+    sheet.appendChild(P('In the intervals.icu card on this page, paste the Athlete ID and API key, then tap Save and test. You should see HRV and resting HR from the last 30 days come in. The key stays on this device only and is never included in backups, so you will enter it again if you reinstall.'));
+    sheet.appendChild(H('5. SET YOUR RUN SETTINGS'));
+    sheet.appendChild(P('Enter your AeT, LTHR and max HR in the card. Trail OS sends them, with your five HR zones, to intervals.icu when you save, and reads LTHR and max HR back when it syncs.\nSet Threshold pace yourself in intervals.icu: Settings, Sport Settings, Run. Without it, pace targets reach the watch as No Target.'));
+    sheet.appendChild(H('6. TRY IT'));
+    sheet.appendChild(P('Build a workout in the plan, tap Save, then Send to watch. Sync the watch with Garmin Connect, then check the steps and targets on the watch. After a run, tap Sync on the Today screen: the session is filled in with distance, climb and time, and you are asked for RPE and performance.'));
+    sheet.appendChild(H('IF SOMETHING GOES WRONG'));
+    sheet.appendChild(P('Error 401 or 403: the key or athlete ID is wrong, or the key was regenerated. Paste both again.\nCould not reach intervals.icu: check your connection and try again.\nNo HRV or resting HR: check that your watch is syncing to intervals.icu and that wellness download is ticked.\nNo activities imported: they may be arriving through Strava. Connect Garmin directly.\nWorkout shows no targets on the watch: set Threshold pace and LTHR in intervals.icu Run settings, then send the workout again.'));
+    sheet.appendChild(btn({class:'btn',style:{marginTop:'16px'},onclick:close},'Close'));
+  });
 }
 function icuSync(days){
   const td=today(); const from=dAdd(td,-(Math.max(1,days||7)-1));
@@ -6696,6 +6732,7 @@ function renderSettings(){
   // -- intervals.icu sync -------------------------------------
   const icuCard=card([],{marginBottom:'16px',display:'flex',flexDirection:'column',gap:'10px'});
   icuCard.appendChild(div({class:'section-title'},'intervals.icu sync'));
+  icuCard.appendChild(btn({class:'btn-ghost',style:{width:'100%',marginBottom:'8px'},onclick:showIcuHelp},'How to connect (step by step)'));
   icuCard.appendChild(div({style:{fontSize:'10px',color:'var(--text-dim)',lineHeight:'1.6'}},'Fills overnight HRV and resting HR each day from your intervals.icu wellness data (e.g. from Garmin). Anything you type yourself is kept. The API key stays on this device and is not included in backups.'));
   const icuIdI=inp({class:'inp',type:'text',value:CFG.icuId||'',placeholder:'Athlete ID, e.g. i12345'});
   const icuKeyI=inp({class:'inp',type:'password',value:icuKey(),placeholder:'API key (intervals.icu, Settings, Developer Settings)'});
@@ -6940,6 +6977,7 @@ function showOnboarding(){
 
       const resumeBtn=btn({class:'btn',style:{marginBottom:'12px'},onclick:()=>goto(1)},'Get started');
       body.appendChild(resumeBtn);
+      body.appendChild(div({style:{padding:'10px 12px',borderRadius:'8px',border:'1px solid var(--border-btn)',fontSize:'11px',color:'var(--text-dim)',lineHeight:'1.6',textAlign:'center'}},'For best results, connect Trail OS with intervals.icu (Settings, after setup). It brings in your HRV, resting HR and finished activities, and sends structured workouts to your watch.'));
       let inst=false; try{ inst=!!window.navigator.standalone||(window.matchMedia&&window.matchMedia('(display-mode: standalone)').matches); }catch(e){}
       if(!inst) body.appendChild(div({style:{marginTop:'18px',padding:'10px 12px',borderRadius:'8px',border:'1px dashed var(--border-btn)',fontSize:'11px',color:'var(--text-dim)',lineHeight:'1.6',textAlign:'center'}},'For best viewing on iPhone, save to Home Screen from Safari (Share, then Add to Home Screen).'));
 
