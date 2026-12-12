@@ -3307,7 +3307,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='12 Dec r99';
+const APP_BUILD='12 Dec r100';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -5924,14 +5924,13 @@ function renderTrend(){
   wrap.appendChild(compCard);
 
   // -- Fuel Rate chart -------------------------------------------
-  // Bar height = carb g/hr for the day's qualifying long effort.
-  // Bar colour = logged gut response that day (green=tolerated well -> red=distress).
-  // This is the direct "what carb rate does my body actually handle" readout --
-  // built from your own data rather than generic 60-90g/hr advice.
+  // One column per run with fuelling logged (the last N such runs, whatever their dates).
+  // Column height = carb g/hr. Colour = logged gut response (green=tolerated well -> red=distress).
+  // Number under each column = run duration in hours.
   const fuelCard=card([],{marginBottom:'14px'});
   const fuelHdr=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginBottom:'8px'}});
-  fuelHdr.appendChild(div({class:'section-title',style:{marginBottom:'0'}},'Fuel Rate (g/hr carbs)'));
-  let fuelRange=7;
+  fuelHdr.appendChild(div({class:'section-title',style:{marginBottom:'0'}},'Fuel Rate (g/hr carbs) \u00b7 last runs'));
+  let fuelRange=10;
   const fuelToggle=div({style:{display:'flex',gap:'4px'}});
   const fuelBody=div({});
 
@@ -5940,89 +5939,58 @@ function renderTrend(){
   function buildFuelChart(){
     fuelBody.innerHTML='';
     try{
-      const now=new Date();
-      const blockMon=getBlockMonday();
       const plan=getPlan();
       const RUN_TYPES=['easy','long','intervals','race'];
-      const days=[];
-      let totalCarbs=0, totalHrs=0;
-      let bestTolerated=null;
-
-      for(let i=fuelRange-1;i>=0;i--){
-        const d=new Date(now); d.setDate(now.getDate()-i);
-        const ds=localDateStr(d);
-        const dayLabel=['Su','Mo','Tu','We','Th','Fr','Sa'][d.getDay()];
-        const isWeekStart=d.getDay()===1;
-        const isToday=ds===today();
-
-        const dd=new Date(ds+'T12:00:00');
-        const diffD=Math.floor((dd-blockMon+7200000)/86400000);
-        let rate=null, gutTier=null;
-
-        if(!isNaN(diffD)&&diffD>=0){
-          const wI=Math.floor(diffD/7);
-          if(wI<plan.length){
-            const dow=dd.getDay();
-            const dI=plan[wI].days.findIndex(s=>dowIndex(s.day)===dow);
-            if(dI>=0){
-              const acts=getDayActivities(wI,dI).filter(a=>a.completed&&RUN_TYPES.includes(a.type||'easy')
-                &&parseFloat(a.fuelCarbsG)>0&&parseFloat(a.actualHrs)>0);
-              if(acts.length){
-                const dayCarbs=acts.reduce((s,a)=>s+parseFloat(a.fuelCarbsG||0),0);
-                const dayHrs=acts.reduce((s,a)=>s+parseFloat(a.actualHrs||0),0);
-                rate=Math.round(dayCarbs/dayHrs);
-                totalCarbs+=dayCarbs; totalHrs+=dayHrs;
-                // Conservative: worst (lowest) gut rating among that day's fuelled activities
-                const gutVals=acts.map(a=>parseInt(a.fuelGut)).filter(v=>v>=1&&v<=5);
-                if(gutVals.length){
-                  gutTier=Math.min(...gutVals);
-                  if(gutTier>=4) bestTolerated=Math.max(bestTolerated||0,rate);
-                }
-              }
+      const runs=[];
+      for(let wI=0;wI<plan.length;wI++){
+        for(let dI=0;dI<plan[wI].days.length;dI++){
+          const ds=slotDate(wI,getSession(wI,dI).day);
+          getDayActivities(wI,dI).forEach(a=>{
+            const c=parseFloat(a.fuelCarbsG), h=parseFloat(a.actualHrs);
+            if(a.completed&&RUN_TYPES.includes(a.type||'easy')&&c>0&&h>0){
+              const g=parseInt(a.fuelGut);
+              runs.push({ds:ds,ts:a.ts||0,rate:Math.round(c/h),hrs:h,carbs:c,gut:(g>=1&&g<=5)?g:null});
             }
-          }
+          });
         }
-        days.push({ds,dayLabel,isWeekStart,isToday,rate,gutTier});
       }
-
+      runs.sort((x,y)=>x.ds<y.ds?-1:x.ds>y.ds?1:(x.ts-y.ts));
+      const sel=runs.slice(-fuelRange);
+      let totalCarbs=0, totalHrs=0, bestTolerated=null;
+      sel.forEach(r=>{ totalCarbs+=r.carbs; totalHrs+=r.hrs; if(r.gut&&r.gut>=4) bestTolerated=Math.max(bestTolerated||0,r.rate); });
       const avg=totalHrs>0?Math.round(totalCarbs/totalHrs):null;
-      const maxRate=Math.max(...days.map(d=>d.rate||0),1);
-      const BAR_H=60;
-      const TOP_PAD=22;
+      const maxRate=Math.max(...sel.map(r=>r.rate),1);
+      const BAR_H=60, TOP_PAD=22;
       const compact=fuelRange>=20;
       const gap=compact?2:4;
       const chartH=BAR_H+16+TOP_PAD;
 
-      if(!days.some(d=>d.rate!==null)){
-        fuelBody.appendChild(div({style:{fontSize:'10px',color:'#333',padding:'8px 0'}},'Log carbs on runs over 90min to see fuel tolerance trends.'));
+      if(!sel.length){
+        fuelBody.appendChild(div({style:{fontSize:'10px',color:'#333',padding:'8px 0'}},'Log carbs on your long runs to see fuel tolerance trends.'));
       } else {
+        const slots=new Array(Math.max(0,fuelRange-sel.length)).fill(null).concat(sel);
         const chart=div({style:{display:'flex',gap:gap+'px',alignItems:'flex-end',height:chartH+'px',position:'relative'}});
-
         if(avg){
           const avgPct=Math.min(1,avg/maxRate);
-          const avgLine=div({style:{position:'absolute',left:'0',right:'0',bottom:(16+avgPct*BAR_H)+'px',height:'1px',background:'#ffd166',opacity:'0.6',zIndex:'2',pointerEvents:'none'}});
-          chart.appendChild(avgLine);
+          chart.appendChild(div({style:{position:'absolute',left:'0',right:'0',bottom:(16+avgPct*BAR_H)+'px',height:'1px',background:'#ffd166',opacity:'0.6',zIndex:'2',pointerEvents:'none'}}));
         }
-
-        days.forEach(day=>{
-          const col=div({style:{flex:'1',display:'flex',flexDirection:'column',justifyContent:'flex-end',height:chartH+'px',position:'relative',zIndex:'1'}});
-          if(day.rate!==null){
-            const bh=Math.max(2,Math.round((day.rate/maxRate)*BAR_H));
-            const color=day.gutTier?GUT_COLORS[day.gutTier]:'#60a5fa';
+        slots.forEach(r=>{
+          const col=div({style:{flex:'1',display:'flex',flexDirection:'column',justifyContent:'flex-end',height:chartH+'px',position:'relative',zIndex:'1',minWidth:'0'}});
+          if(r){
+            const bh=Math.max(2,Math.round((r.rate/maxRate)*BAR_H));
+            const color=r.gut?GUT_COLORS[r.gut]:'#60a5fa';
             col.appendChild(div({style:{width:'100%',height:bh+'px',background:color,borderRadius:'2px 2px 0 0',opacity:'0.85',position:'absolute',bottom:'16px'}}));
             if(!compact&&bh>18){
-              col.appendChild(div({style:{position:'absolute',bottom:(bh+18)+'px',left:'0',right:'0',textAlign:'center',fontSize:'7px',color:color}},day.rate+''));
+              col.appendChild(div({style:{position:'absolute',bottom:(bh+18)+'px',left:'0',right:'0',textAlign:'center',fontSize:'7px',color:color}},r.rate+''));
             }
+            const dl=div({style:{position:'absolute',bottom:'0',left:'0',right:'0',height:'16px',display:'flex',alignItems:'center',justifyContent:'center'}});
+            dl.appendChild(span({style:{fontSize:compact?'6.5px':'8px',color:'var(--text-dim)'}},r.hrs.toFixed(1)));
+            col.appendChild(dl);
           }
-          if(day.isWeekStart) col.appendChild(div({style:{position:'absolute',left:'0',top:'0',bottom:'16px',width:'1px',background:'#2a2a4a'}}));
-          const dayLblEl=div({style:{position:'absolute',bottom:'0',left:'0',right:'0',height:'16px',display:'flex',alignItems:'center',justifyContent:'center'}});
-          if(!compact) dayLblEl.appendChild(span({style:{fontSize:'7px',color:day.isToday?'var(--text)':'#333'}},day.dayLabel));
-          col.appendChild(dayLblEl);
           chart.appendChild(col);
         });
         fuelBody.appendChild(chart);
 
-        // Legend + average
         const leg=div({style:{display:'flex',justifyContent:'space-between',alignItems:'center',marginTop:'6px',flexWrap:'wrap',gap:'4px'}});
         const legLeft=div({style:{display:'flex',gap:'8px',flexWrap:'wrap'}});
         [['#00c96e','Great'],['#a8d800','Good'],['#ffd166','OK'],['#ff9f43','Uneasy'],['#ff6b6b','Distress']].forEach(([c,l])=>{
@@ -6039,22 +6007,9 @@ function renderTrend(){
           leg.appendChild(avgEl);
         }
         fuelBody.appendChild(leg);
-
+        fuelBody.appendChild(div({style:{fontSize:'8.5px',color:'var(--text-mute)',marginTop:'4px'}},'Number under each bar = run duration (h). '+(sel.length<fuelRange?'Only '+sel.length+' fuelled run'+(sel.length===1?'':'s')+' logged so far.':'')));
         if(bestTolerated){
           fuelBody.appendChild(div({style:{fontSize:'9px',color:'#a8d800',marginTop:'4px'}},'Best tolerated: '+bestTolerated+'g/hr (Good or better gut response)'));
-        }
-
-        // Week labels for 14/28
-        if(fuelRange>7){
-          const wlRow=div({style:{display:'flex',marginTop:'2px'}});
-          const nowRef=new Date();
-          for(let i=fuelRange-1;i>=0;i--){
-            const dd2=new Date(nowRef); dd2.setDate(nowRef.getDate()-i);
-            const cell=div({style:{flex:'1',textAlign:'center'}});
-            if(dd2.getDay()===1&&i<fuelRange-1) cell.appendChild(span({style:{fontSize:'7px',color:'#333'}},fmtDate(dd2)));
-            wlRow.appendChild(cell);
-          }
-          fuelBody.appendChild(wlRow);
         }
       }
     } catch(e){
@@ -6062,7 +6017,7 @@ function renderTrend(){
     }
   }
 
-  [7,14,28].forEach(n=>{
+  [5,10,20].forEach(n=>{
     const b=btn({style:{padding:'4px 10px',borderRadius:'4px',fontSize:'10px',
       background:fuelRange===n?'var(--bg-tab-active)':'var(--bg-input)',
       border:'1px solid '+(fuelRange===n?'var(--border-btn)':'var(--border)'),
@@ -6070,13 +6025,13 @@ function renderTrend(){
       onclick:()=>{
         fuelRange=n;
         fuelToggle.querySelectorAll('button').forEach((b2,i2)=>{
-          const nn=[7,14,28][i2];
+          const nn=[5,10,20][i2];
           b2.style.background=nn===n?'var(--bg-tab-active)':'var(--bg-input)';
           b2.style.borderColor=nn===n?'var(--border-btn)':'var(--border)';
           b2.style.color=nn===n?'var(--text)':'var(--text-dim)';
         });
         buildFuelChart();
-      }},n+'d');
+      }},String(n));
     fuelToggle.appendChild(b);
   });
   fuelHdr.appendChild(fuelToggle);
@@ -6645,18 +6600,16 @@ const ICU_SLEEP_KEY='utmb_icu_sleep_v1';
 function icuSleepOf(w){
   const norm={}; Object.keys(w||{}).forEach(k=>{ norm[String(k).toLowerCase().replace(/[^a-z]/g,'')]=w[k]; });
   const num=(...ks)=>{ for(const k of ks){ const v=parseFloat(norm[k]); if(isFinite(v)&&v>0) return v; } return 0; };
-  const o={s:num('sleepsecs','sleep'),sc:num('sleepscore'),d:num('deepsleep','deepsleepsecs','deepsleepseconds','deep'),r:num('remsleep','remsleepsecs','remsleepseconds','rem'),l:num('lightsleep','lightsleepsecs','lightsleepseconds','light'),a:num('awaketime','awake','awakesecs','awakesleep')};
-  return (o.s>0||o.d>0||o.r>0||o.l>0)?o:null;
+  const o={s:num('sleepsecs','sleep'),sc:num('sleepscore')};
+  return (o.s>0||o.sc>0)?o:null;
 }
 function icuSleepFor(ds){ const m=S.get(ICU_SLEEP_KEY,{}); return m&&m[ds]||null; }
 function icuSleepText(o){
   if(!o) return '';
   const hm=x=>{ const m=Math.round(x/60); return Math.floor(m/60)+':'+String(m%60).padStart(2,'0'); };
-  const tot=o.s||((o.d||0)+(o.r||0)+(o.l||0));
-  const p=[]; if(tot>0) p.push(hm(tot)+' h');
+  const p=[]; if(o.s>0) p.push(hm(o.s)+' h');
   if(o.sc>0) p.push('score '+Math.round(o.sc));
-  const st=[]; if(o.d>0) st.push('Deep '+hm(o.d)); if(o.r>0) st.push('REM '+hm(o.r)); if(o.l>0) st.push('Light '+hm(o.l)); if(o.a>0) st.push('Awake '+hm(o.a));
-  return p.concat(st).join(' \u00b7 ');
+  return p.join(' \u00b7 ');
 }
 function icuSync(days){
   const td=today(); const from=dAdd(td,-(Math.max(1,days||7)-1));
