@@ -1555,14 +1555,17 @@ function renderToday(){
   grid1.appendChild(hrvF); grid1.appendChild(rhrF);
   inputsWrap.appendChild(grid1);
 
+  inputsWrap.appendChild(div({style:{fontSize:'12px',fontWeight:'600',color:'var(--text)',margin:'4px 0 10px'}},'How do you feel?'));
   // Sleep -- 5-tier quality scale (button row)
-  inputsWrap.appendChild(div({style:{marginBottom:'16px'}},[pillField('Sleep',sleep,[
+  const sleepField=pillField('Sleep',sleep,[
     {v:'excellent',l:'Excellent',color:'#00c96e'},
     {v:'good',l:'Good',color:'#a8d800'},
     {v:'fair',l:'Fair',color:'#ffd166'},
     {v:'poor',l:'Poor',color:'#ff6b6b'},
     {v:'sick',l:'Sick',color:'#8b2050'},
-  ],v=>{sleep=v;updateDecision();})]));
+  ],v=>{sleep=v;updateDecision();});
+  { const stx=icuSleepText(icuSleepFor(td)); const lb=sleepField.firstChild; if(stx&&lb&&lb.tagName==='LABEL'){ lb.appendChild(span({style:{marginLeft:'8px',fontSize:'9px',letterSpacing:'0',textTransform:'none',color:'var(--text-dim)',fontWeight:'400'}},stx)); } }
+  inputsWrap.appendChild(div({style:{marginBottom:'16px'}},[sleepField]));
 
   // Legs -- same button-row treatment and colour direction as Sleep
   inputsWrap.appendChild(div({style:{marginBottom:'16px'}},[pillField('Legs',legs,[
@@ -3304,7 +3307,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='12 Dec r97';
+const APP_BUILD='12 Dec r99';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -6638,13 +6641,31 @@ function showIcuHelp(){
     sheet.appendChild(btn({class:'btn',style:{marginTop:'16px'},onclick:close},'Close'));
   });
 }
+const ICU_SLEEP_KEY='utmb_icu_sleep_v1';
+function icuSleepOf(w){
+  const norm={}; Object.keys(w||{}).forEach(k=>{ norm[String(k).toLowerCase().replace(/[^a-z]/g,'')]=w[k]; });
+  const num=(...ks)=>{ for(const k of ks){ const v=parseFloat(norm[k]); if(isFinite(v)&&v>0) return v; } return 0; };
+  const o={s:num('sleepsecs','sleep'),sc:num('sleepscore'),d:num('deepsleep','deepsleepsecs','deepsleepseconds','deep'),r:num('remsleep','remsleepsecs','remsleepseconds','rem'),l:num('lightsleep','lightsleepsecs','lightsleepseconds','light'),a:num('awaketime','awake','awakesecs','awakesleep')};
+  return (o.s>0||o.d>0||o.r>0||o.l>0)?o:null;
+}
+function icuSleepFor(ds){ const m=S.get(ICU_SLEEP_KEY,{}); return m&&m[ds]||null; }
+function icuSleepText(o){
+  if(!o) return '';
+  const hm=x=>{ const m=Math.round(x/60); return Math.floor(m/60)+':'+String(m%60).padStart(2,'0'); };
+  const tot=o.s||((o.d||0)+(o.r||0)+(o.l||0));
+  const p=[]; if(tot>0) p.push(hm(tot)+' h');
+  if(o.sc>0) p.push('score '+Math.round(o.sc));
+  const st=[]; if(o.d>0) st.push('Deep '+hm(o.d)); if(o.r>0) st.push('REM '+hm(o.r)); if(o.l>0) st.push('Light '+hm(o.l)); if(o.a>0) st.push('Awake '+hm(o.a));
+  return p.concat(st).join(' \u00b7 ');
+}
 function icuSync(days){
   const td=today(); const from=dAdd(td,-(Math.max(1,days||7)-1));
   return icuFetchWellness(from,td).then(rows=>{
     if(!Array.isArray(rows)) throw new Error('Unexpected response from intervals.icu.');
-    let n=0, seen=0;
+    let n=0, seen=0; const slp=S.get(ICU_SLEEP_KEY,{})||{}; let slpCh=false;
     rows.forEach(w=>{
       const ds=w.id; if(!ds||!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return;
+      { const so=icuSleepOf(w); if(so){ slp[ds]=so; slpCh=true; } }
       const hrv=(w.hrv!=null&&w.hrv>0)?String(Math.round(w.hrv)):'';
       const rhr=(w.restingHR!=null&&w.restingHR>0)?String(Math.round(w.restingHR)):'';
       if(!hrv&&!rhr) return; seen++;
@@ -6655,6 +6676,7 @@ function icuSync(days){
       if(rhr&&(!e.rhr||String(e.rhr)===String(e.icuRhr||''))){ if(String(e.rhr)!==rhr){ e.rhr=rhr; ch=true; } e.icuRhr=rhr; }
       if(ch){ if(!e.ts&&!e.icuOnly) e.ts=Date.now(); LOG[ds]=e; n++; }
     });
+    if(slpCh){ const ks=Object.keys(slp).sort(); while(ks.length>60) delete slp[ks.shift()]; S.set(ICU_SLEEP_KEY,slp); }
     if(n) S.set(SK.log,LOG);
     ICU_LAST={t:Date.now(),msg:'Synced '+seen+' day'+(seen===1?'':'s')+' with data, '+n+' updated.',n:n};
     icuPullLthr().catch(()=>{});
