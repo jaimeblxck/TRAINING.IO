@@ -479,6 +479,8 @@ function getDayPlanned(wIdx,dIdx,filterByCountTypes=false){
   const eligible=filterByCountTypes
     ?acts.filter(a=>countTypes.includes(a.type||'easy'))
     :acts;
+  // Activities exist but none are a counted type: contribute nothing (do not fall back to the slot values)
+  if(filterByCountTypes&&eligible.length===0) return {km:0,vert:0,hrs:0};
 
   if(eligible.length>0){
     const result=eligible.reduce((acc,a)=>{
@@ -3307,7 +3309,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='12 Dec r101';
+const APP_BUILD='12 Dec r103';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -4351,10 +4353,14 @@ function buildWeekCard(){
   const days=[0,1,2,3,4,5,6].map(i=>{const dn=getSession(wIdx,i).day;return {i,ds:slotDate(wIdx,dn),acts:getDayActivities(wIdx,i).filter(a=>a.type!=='rest')};});
   if(!days.some(x=>x.acts.length)) return null;
   let plKm=0,plV=0,plH=0,lgKm=0,lgV=0,lgH=0,sched=0;
-  days.forEach(x=>x.acts.forEach(a=>{const e=actEffective(a),pl=a.planned||{};
-    plKm+=(pl.km||e.km||0); plV+=(pl.vert||e.vert||0); plH+=(pl.hrs||e.hrs||0);
-    if(x.ds<=td) sched+=(pl.km||e.km||0);
-    if(a.completed){lgKm+=e.km;lgV+=e.vert;lgH+=e.hrs;}}));
+  // Same sums as the Plan page: only the activity types switched on under Daily Totals;
+  // finished sessions count what you did, unfinished ones count what is planned.
+  const ct=CFG.countTypes||DEFAULT_COUNT_TYPES;
+  days.forEach(x=>{
+    const dp=getDayPlanned(wIdx,x.i,true), dt=getDayTotals(wIdx,x.i);
+    plKm+=dp.km||0; plV+=dp.vert||0; plH+=dp.hrs||0; lgKm+=dt.km; lgV+=dt.vert; lgH+=dt.hrs;
+    if(x.ds<=td) x.acts.forEach(a=>{ if(ct.includes(a.type||'easy')){ const e=actEffective(a),pl=a.planned||{}; sched+=(pl.km||e.km||0); } });
+  });
   const card=div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'14px',marginBottom:'12px'}});
   const head=div({style:{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:'10px'}});
   head.appendChild(div({style:{fontFamily:"'Bebas Neue',cursive",fontSize:'15px',letterSpacing:'0.06em'}},'This Week'));
