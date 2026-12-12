@@ -129,10 +129,10 @@ body{
 // ============================================================
 const SK = {cfg:'utmb_cfg_v1',log:'utmb_log_v1',edits:'utmb_edits_v2',targets:'utmb_targets_v1',runs:'utmb_runs_v3'};
 const WTC = {BUILD:'#ffd166',PEAK:'#ff6b35',SHARPEN:'#ff9f43',TAPER:'#a29bfe',RACE:'#fd79a8',DELOAD:'#74b9ff',RECOVERY:'#55efc4'};
-const TC = {strength:'#7b9cff',intervals:'#ff9f43',easy:'#55efc4',long:'#a29bfe',race:'#fd79a8',ride:'#06b6d4',walk:'#94a3b8',sauna:'#fb923c',other:'#636e72',rest:'#5ba3a0'};
-const TL = {strength:'STR',intervals:'INT',easy:'EASY',long:'LONG',race:'RACE',ride:'RIDE',walk:'WALK',sauna:'SAUNA',other:'OTHER',rest:'REST'};
+const TC = {strength:'#7b9cff',intervals:'#ff9f43',easy:'#55efc4',long:'#a29bfe',race:'#fd79a8',ride:'#06b6d4',walk:'#94a3b8',sauna:'#fb923c',swim:'#0ea5e9',cold:'#bae6fd',yoga:'#f0abfc',other:'#636e72',rest:'#5ba3a0'};
+const TL = {strength:'STR',intervals:'INT',easy:'EASY',long:'LONG',race:'RACE',ride:'RIDE',walk:'WALK',sauna:'SAUNA',swim:'SWIM',cold:'COLD',yoga:'YOGA',other:'OTHER',rest:'REST'};
 // For display/toggle: run types consolidated, rest removed, ride added
-const ALL_TYPES = ['strength','intervals','easy','long','race','ride','walk','sauna','other','rest'];
+const ALL_TYPES = ['strength','intervals','easy','long','race','ride','walk','sauna','swim','cold','yoga','other','rest'];
 // Count types use 'run' as a meta-group (intervals+easy+long+race) plus strength and ride
 const COUNT_TOGGLE_GROUPS = [
   {id:'run',   label:'RUN',      color:'#a29bfe', types:['intervals','easy','long','race']},
@@ -140,6 +140,9 @@ const COUNT_TOGGLE_GROUPS = [
   {id:'ride',  label:'RIDE',     color:'#06b6d4', types:['ride']},
   {id:'walk',  label:'WALK',     color:'#94a3b8', types:['walk']},
   {id:'sauna', label:'SAUNA',    color:'#fb923c', types:['sauna']},
+  {id:'swim',  label:'SWIM',     color:'#0ea5e9', types:['swim']},
+  {id:'cold',  label:'COLD',     color:'#bae6fd', types:['cold']},
+  {id:'yoga',  label:'YOGA',     color:'#f0abfc', types:['yoga']},
   {id:'other', label:'OTHER',    color:'#636e72', types:['other']},
 ];
 const DEFAULT_COUNT_TYPES = ['intervals','easy','long','race','strength'];
@@ -679,6 +682,9 @@ function guessTypeFromSummary(s){
   if(t.includes('rest')||t.includes('day off')||t.includes('travel')) return 'rest';
   if(t.includes('ride')||t.includes('cycling')||t.includes('bike')||t.includes('cycle')) return 'ride';
   if(t.includes('walk')||t.includes('hike')) return 'walk';
+  if(t.includes('swim')) return 'swim';
+  if(t.includes('cold')||t.includes('ice bath')||t.includes('plunge')) return 'cold';
+  if(t.includes('yoga')) return 'yoga';
   if(t.includes('sauna')||t.includes('heat')) return 'sauna';
   if(t.includes('strength')||t.includes('gym')||t.includes('squat')||t.includes('upper')||t.includes('lower')||t.includes('weights')||t.includes('lifting')) return 'strength';
   if(t.includes('interval')||t.includes('sprint')||t.includes('rep')||t.includes('threshold')||t.includes('vo2')||t.includes('tempo')||t.includes('fartlek')) return 'intervals';
@@ -687,7 +693,7 @@ function guessTypeFromSummary(s){
 }
 // Apply km-based type upgrade: >20km = long, unless already race/intervals/strength/ride
 function autoUpgradeType(type, km){
-  if(['race','intervals','strength','ride','sauna','walk','other'].includes(type)) return type;
+  if(['race','intervals','strength','ride','sauna','walk','swim','cold','yoga','other'].includes(type)) return type;
   if(km>=20) return 'long';
   if(km>=15 && type==='easy') return 'long';
   return type;
@@ -961,6 +967,9 @@ const TYPE_KEY = {
   rest:      'Rest / travel / off day',
   walk:      'Walk',
   sauna:     'Sauna / heat session',
+  swim:      'Swim',
+  cold:      'Cold exposure (plunge / ice bath)',
+  yoga:      'Yoga',
   other:     'Other / cross training',
   rest:       'Rest / travel / off day',
 };
@@ -2337,12 +2346,13 @@ function showWeekSheet(wIdx){
 // PACE HELPERS + LINKED METRIC INPUTS + WEEK BUILDER
 // ============================================================
 const PACE_TYPES=['intervals','easy','long','race'];
-const SESSION_LABELS={easy:'Easy run',intervals:'Intervals',long:'Long run',race:'Race',strength:'Strength',ride:'Ride',walk:'Walk',sauna:'Sauna',other:'Other'};
-const BUILDER_TYPES=['strength','intervals','easy','long','race','ride','walk','sauna'];
+const SESSION_LABELS={easy:'Easy run',intervals:'Intervals',long:'Long run',race:'Race',strength:'Strength',ride:'Ride',walk:'Walk',sauna:'Sauna',swim:'Swim',cold:'Cold exposure',yoga:'Yoga',other:'Other'};
+const BUILDER_TYPES=['strength','intervals','easy','long','race','ride','walk','sauna','swim','cold','yoga'];
 function isPaceType(t){ return PACE_TYPES.indexOf(t)>=0; }
 function fieldsForType(t){
   if(isPaceType(t)) return ['km','vert','hrs','pace'];
-  if(t==='strength'||t==='sauna'||t==='rest') return ['hrs'];
+  if(t==='strength'||t==='sauna'||t==='cold'||t==='yoga'||t==='rest') return ['hrs'];
+  if(t==='swim') return ['km','hrs'];
   return ['km','vert','hrs'];
 }
 function fmtPaceMin(p){
@@ -3294,7 +3304,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='10 Dec r94';
+const APP_BUILD='12 Dec r97';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -3546,7 +3556,7 @@ function buildCoachPack(want){
   L.push('WEEKLY CHECK: also include last week as completed sessions straight from Strava so the app can correct anything I logged wrongly: add "done":true and "strava":"<activity id>" to each session with the exact Strava distance (km), climb (vert) and moving time ("h:mm:ss"). Match by day, distance and time. Strava is the source of truth.');
   L.push('If I ask for a multi-week block, add one entry to weeks for each week (start = that Monday), list all 7 days of each week, and set each week type.');
   L.push('For weeks further out I may ask for a week-level macro plan only: give start, type, note and weekly targets "km", "vert" (metres) and "hrs" (decimal hours) and leave days out. The detail is filled in closer to the time.');
-  L.push('types: easy, intervals, long, race, strength, ride, walk, sauna, other. time as "h:mm". Give any two of km/time/pace (pace "m:ss" per km) and the app fills in the third. week type: BUILD, PEAK, SHARPEN, TAPER, RACE, RECOVERY.');
+  L.push('types: easy, intervals, long, race, strength, ride, walk, sauna, swim, cold, yoga, other. time as "h:mm". Give any two of km/time/pace (pace "m:ss" per km) and the app fills in the third. week type: BUILD, PEAK, SHARPEN, TAPER, RACE, RECOVERY.');
   L.push('```json');
   L.push('{"v":1,"weeks":[{"start":"YYYY-MM-DD(Monday)","type":"TAPER","note":"optional","days":[{"date":"YYYY-MM-DD","sessions":[{"type":"easy","label":"Easy run","km":8,"vert":100,"time":"0:50"},{"type":"strength","time":"0:40"}]},{"date":"YYYY-MM-DD","sessions":[]}]}]}');
   L.push('```');
@@ -3568,7 +3578,10 @@ const TYPE_ALIAS={
   ride:['ride','bike','cycle','cycling','spin','cross-train','cross train'],
   walk:['walk','hike','power hike'],
   sauna:['sauna','heat','heat session'],
-  other:['other','swim','yoga','mobility','pilates','cross','xt','physio','stretch'],
+  swim:['swim','swimming','pool','open water'],
+  cold:['cold','cold exposure','cold plunge','plunge','ice bath','cold water'],
+  yoga:['yoga'],
+  other:['other','mobility','pilates','cross','xt','physio','stretch'],
   rest:['rest','off','none','day off','rest day','-','']
 };
 function normType(v){
@@ -3744,7 +3757,7 @@ function histMerge(wIdx,dIdx,sessions){
   const cur=getDayActivities(wIdx,dIdx).filter(a=>a.type!=='rest').map(a=>JSON.parse(JSON.stringify(a)));
   const used={}; const addedS=[]; const fixed=[]; let n=0;
   const tc=(a,t)=>(a.type||'easy')===t||(isRunT(a.type||'easy')&&isRunT(t));
-  const distT=t=>isRunT(t)||t==='walk';
+  const distT=t=>isRunT(t)||t==='walk'||t==='swim';
   sessions.forEach(x=>{
     if(!x.done) return;
     let hit=-1;
@@ -4351,14 +4364,13 @@ function buildWeekCard(){
   days.forEach((x,k)=>{
     const isT=x.ds===td;
     const col=div({style:{display:'flex',flexDirection:'column',alignItems:'center',gap:'3px'}});
-    col.appendChild(div({style:{fontSize:'8px',color:isT?'#b8ff4f':'var(--text-mute)',letterSpacing:'0.1em'}},L[k]));
-    const cell=div({style:{width:'100%',minHeight:'46px',borderRadius:'6px',background:'var(--bg-input)',border:'1px solid '+(isT?'#b8ff4f':'var(--border)'),boxShadow:isT?'0 0 0 1px #b8ff4f55':'none',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:'2px',padding:'3px 1px'}});
+    col.appendChild(div({style:{fontSize:'8px',color:isT?'#b8ff4f':'var(--text-mute)',fontWeight:isT?'700':'400',letterSpacing:'0.1em'}},L[k]));
+    const cell=div({style:{width:'100%',minHeight:'46px',borderRadius:'6px',background:'var(--bg-input)',border:'1px solid '+(TODAY_EXP===x.i?'#b8ff4f':'var(--border)'),boxShadow:TODAY_EXP===x.i?'0 0 0 1px #b8ff4f55':'none',display:'flex',flexDirection:'column',alignItems:'center',justifyContent:'center',gap:'2px',padding:'3px 1px'}});
     if(!x.acts.length) cell.appendChild(div({style:{width:'5px',height:'5px',borderRadius:'50%',background:'var(--text-faint)'}}));
     x.acts.slice(0,2).forEach(a=>{const t=a.type||'easy',c=TC[t]||'#636e72',e=actEffective(a);const missed=!a.completed&&x.ds<td;
       const chip=div({style:{display:'flex',alignItems:'center',justifyContent:'center',gap:'2px',fontSize:'8.5px',fontWeight:'700',width:'92%',borderRadius:'4px',padding:'1px 0',
         border:'1px '+(missed?'dashed #ff6b6b':'solid '+c),background:a.completed?c:'transparent',color:a.completed?'#0a0a16':(missed?'#ff6b6b':c)}});
       chip.appendChild(typeIcon(t,8)); if(e.km>0) chip.appendChild(span({},String(Math.round(e.km)))); cell.appendChild(chip);});
-    if(TODAY_EXP===x.i){ cell.style.borderColor='var(--text-dim)'; cell.style.background='var(--bg-elev)'; }
     col.style.cursor='pointer'; col.style.webkitTapHighlightColor='transparent';
     col.onclick=()=>{ TODAY_EXP=(TODAY_EXP===x.i)?null:x.i; render(); };
     col.appendChild(cell); g.appendChild(col);});
@@ -4882,6 +4894,9 @@ const ICON_PATHS={
   sauna:[['path',{d:'M12 2c1 5 6 6 6 12a6 6 0 01-12 0c0-3 2-4 3-7 1 2 2 2 3-5z',fill:'currentColor'}]],
   rest:[['path',{d:'M20 14.5A8.5 8.5 0 019.5 4 8.5 8.5 0 1020 14.5z',fill:'currentColor'}]],
   ride:[['circle',{cx:'6',cy:'16',r:'4',fill:'none',stroke:'currentColor','stroke-width':'2.2'}],['circle',{cx:'18',cy:'16',r:'4',fill:'none',stroke:'currentColor','stroke-width':'2.2'}],['path',{d:'M6 16l4-8h5l3 8M10 8l3 8',fill:'none',stroke:'currentColor','stroke-width':'2','stroke-linecap':'round'}]],
+  swim:[['path',{d:'M2 18c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2M2 13c2.5 0 2.5-2 5-2s2.5 2 5 2 2.5-2 5-2 2.5 2 5 2',fill:'none',stroke:'currentColor','stroke-width':'2.2','stroke-linecap':'round'}],['circle',{cx:'16',cy:'5.5',r:'2.3',fill:'currentColor'}]],
+  cold:[['path',{d:'M12 2v20M3.3 7l17.4 10M20.7 7L3.3 17',fill:'none',stroke:'currentColor','stroke-width':'2.2','stroke-linecap':'round'}]],
+  yoga:[['circle',{cx:'12',cy:'5',r:'2.5',fill:'currentColor'}],['path',{d:'M12 8v6M4 11l8 2 8-2M8 21l4-7 4 7',fill:'none',stroke:'currentColor','stroke-width':'2.2','stroke-linecap':'round','stroke-linejoin':'round'}]],
   other:[['circle',{cx:'12',cy:'12',r:'6',fill:'currentColor'}]]
 };
 function typeIcon(t,size){
@@ -5072,11 +5087,11 @@ function renderPlan(){
       const isToday=dStr===td;
       const isExp=EXPANDED_DAY===dIdx && EDIT_WEEK===wn;
       if(isExp) expandedIdx=dIdx;
-      const cell=btn({style:{minHeight:'74px',background:'var(--bg-input)',border:'1px solid '+(isToday?'#b8ff4f':isExp?col:'var(--border)'),
-        boxShadow:isToday?'0 0 0 1px #b8ff4f55':'none',borderRadius:'6px',padding:'3px 2px',display:'flex',flexDirection:'column',gap:'2px',textAlign:'left',minWidth:'0',overflow:'hidden'},
+      const cell=btn({style:{minHeight:'74px',background:'var(--bg-input)',border:'1px solid '+(isExp?'#b8ff4f':'var(--border)'),
+        boxShadow:isExp?'0 0 0 1px #b8ff4f55':'none',borderRadius:'6px',padding:'3px 2px',display:'flex',flexDirection:'column',gap:'2px',textAlign:'left',minWidth:'0',overflow:'hidden'},
         onclick:()=>{ if(isExp){EXPANDED_DAY=null;} else {EDIT_WEEK=wn;EXPANDED_DAY=dIdx;} CAL_SCROLL=false; render(); }});
       const dn=dObj.getDate();
-      cell.appendChild(div({style:{fontSize:'8px',color:isToday?'#b8ff4f':'var(--text-mute)',paddingLeft:'2px'}},
+      cell.appendChild(div({style:{fontSize:'8px',color:isToday?'#b8ff4f':'var(--text-mute)',fontWeight:isToday?'700':'400',paddingLeft:'2px'}},
         dn===1?dn+' '+MON[dObj.getMonth()]:String(dn)));
       const real=acts.filter(a=>a.type!=='rest');
       if(real.length===0){
@@ -5129,7 +5144,7 @@ function renderPlan(){
     wrap.appendChild(moreBtn('\u25bc Show '+k+' later week'+(k>1?'s':'')+' ('+(nW-1-rg.hi)+' hidden)',()=>{CAL_RANGE={lo:rg.lo,hi:Math.min(nW-1,rg.hi+4)};CAL_SCROLL=false;render();}));
   }
   const leg=div({style:{display:'flex',flexWrap:'wrap',gap:'4px 10px',fontSize:'8.5px',margin:'8px 4px 0'}});
-  ['strength','intervals','easy','long','race','ride','walk','sauna'].forEach(k=>{
+  ['strength','intervals','easy','long','race','ride','walk','sauna','swim','cold','yoga'].forEach(k=>{
     const it=span({style:{display:'inline-flex',alignItems:'center',gap:'3px',color:TC[k]}});
     it.appendChild(typeIcon(k,10)); it.appendChild(document.createTextNode(TL[k]||k));
     leg.appendChild(it);
@@ -6436,11 +6451,11 @@ function buildFormatGuide(){
   L.push('- One entry in weeks for each week. start is that week\'s Monday. Weeks run Monday to Sunday and today is '+today()+'.');
   L.push('- List all 7 days of every week. A day with an empty sessions list is a rest day. A day can hold more than one session.');
   L.push('- Dates are YYYY-MM-DD.');
-  L.push('- Session types: easy, intervals, long, race, strength, ride, walk, sauna, other.');
+  L.push('- Session types: easy, intervals, long, race, strength, ride, walk, sauna, swim, cold, yoga, other.');
   L.push('- Week types: BUILD, PEAK, SHARPEN, TAPER, RACE, RECOVERY.');
   L.push('- time is "h:mm" (for example "1:30"). km is kilometres and vert is metres of climbing, both plain numbers with no units.');
   L.push('- For runs give any two of km, time and pace ("m:ss" per km) and the app works out the third.');
-  L.push('- Strength, ride, walk, sauna and other sessions only need time.');
+  L.push('- Strength, ride, walk, sauna, swim, cold, yoga and other sessions only need time (swim can also take km).');
   L.push('- label is a short name such as "River 3x10min" or "Hill reps". Longer instructions go in "detail".');
   L.push('- Put the race itself in as a session with type "race" on race day.');
   L.push('- To record a session that already happened (for example from Strava), add "done":true and optionally "strava":"<activity id>". The app then logs it as completed, or corrects the values already logged.');
@@ -6506,7 +6521,8 @@ function icuPushLthr(v){
     return r.json();
   });
 }
-function icuActType(t){ const m={Run:'easy',TrailRun:'easy',VirtualRun:'easy',WeightTraining:'strength',Walk:'walk',Hike:'walk',Ride:'ride',VirtualRide:'ride',MountainBikeRide:'ride',GravelRide:'ride',EBikeRide:'ride'}; return m[t]||''; }
+function icuNameType(n){ const t=String(n||'').toLowerCase(); if(/sauna|steam|infrared|heat/.test(t)) return 'sauna'; if(/cold|plunge|ice bath|ice-bath|cryo/.test(t)) return 'cold'; return ''; }
+function icuActType(t){ const m={Run:'easy',TrailRun:'easy',VirtualRun:'easy',WeightTraining:'strength',Walk:'walk',Hike:'walk',Ride:'ride',VirtualRide:'ride',MountainBikeRide:'ride',GravelRide:'ride',EBikeRide:'ride',Swim:'swim',OpenWaterSwim:'swim',Yoga:'yoga'}; return m[t]||''; }
 // Pull finished activities (Garmin via intervals.icu) into the plan: fills planned sessions, adds unplanned ones, never overwrites values you already logged.
 function icuImportActs(days){
   const td=today(), from=dAdd(td,-(Math.max(1,days||7)-1));
@@ -6519,7 +6535,7 @@ function icuImportActs(days){
     if(!Array.isArray(list)) throw new Error('Unexpected activities response from intervals.icu.');
     const byDay={}; let seen=0, empty=0;
     list.forEach(a=>{
-      const ty=icuActType(a.type); if(!ty) return;
+      const ty=icuActType(a.type)||icuNameType(a.name)||'other';
       const mt=+a.moving_time||0; if(!(mt>0)){ empty++; return; }
       const ds=String(a.start_date_local||'').slice(0,10); if(!/^\d{4}-\d{2}-\d{2}$/.test(ds)) return;
       seen++; (byDay[ds]=byDay[ds]||[]).push({iid:String(a.id),ty:ty,name:a.name||'',km:(+a.distance||0)/1000,vert:+a.total_elevation_gain||0,hrs:mt/3600,hr:+a.average_heartrate||0,st:String(a.start_date_local)});
@@ -6532,15 +6548,16 @@ function icuImportActs(days){
       let changed=false;
       byDay[ds].sort((p,q)=>p.st<q.st?-1:1).forEach(x=>{
         if(cur.some(a=>a.iid===x.iid||a.sid===x.iid)) return;
-        const compat=a=>(a.type||'easy')===x.ty||(isRunT(a.type||'easy')&&isRunT(x.ty));
-        const dist=isRunT(x.ty)||x.ty==='walk';
+        const hg=t=>(t==='sauna'||t==='cold'||t==='other');
+        const compat=a=>(a.type||'easy')===x.ty||(isRunT(a.type||'easy')&&isRunT(x.ty))||(hg(a.type||'easy')&&hg(x.ty));
+        const dist=isRunT(x.ty)||x.ty==='walk'||x.ty==='swim';
         const eq=cur.findIndex(a=>{ if(!a.completed||a.iid||!compat(a)) return false; const e=actEffective(a);
           if(dist&&x.km>0&&e.km>0) return Math.abs(e.km-x.km)/Math.max(e.km,x.km)<=0.05;
           return x.hrs>0&&e.hrs>0&&Math.abs(e.hrs-x.hrs)/Math.max(e.hrs,x.hrs)<=0.05; });
         if(eq>=0){ cur[eq].iid=x.iid; tagged++; changed=true; return; }
         let best=-1, bd=1e9;
         cur.forEach((a,i)=>{ if(a.completed||!compat(a)) return; const pk=parseFloat(a.planned&&a.planned.km)||0; const d=(dist&&pk>0)?Math.abs(pk-x.km):0; if(d<bd){ bd=d; best=i; } });
-        const fill=a=>{ a.completed=true; a.actualKm=String(Math.round(x.km*100)/100); a.actualVert=String(Math.round(x.vert)); a.actualHrs=String(Math.round(x.hrs*1000)/1000); a.iid=x.iid; if(x.hr&&!a.note) a.note='Avg HR '+Math.round(x.hr)+' bpm'; if(x.ty!=='walk'&&!a.exec) a.rate=true; a.ts=Date.now(); };
+        const fill=a=>{ a.completed=true; a.actualKm=String(Math.round(x.km*100)/100); a.actualVert=String(Math.round(x.vert)); a.actualHrs=String(Math.round(x.hrs*1000)/1000); a.iid=x.iid; if(x.hr&&!a.note) a.note='Avg HR '+Math.round(x.hr)+' bpm'; if(x.ty!=='walk'&&x.ty!=='sauna'&&x.ty!=='cold'&&x.ty!=='other'&&!a.exec) a.rate=true; a.ts=Date.now(); };
         if(best>=0){ fill(cur[best]); filled++; }
         else{ const a={id:newActId(),label:x.name||SESSION_LABELS[x.ty]||x.ty,type:x.ty,actualKm:'',actualVert:'',actualHrs:'',perf:'',exec:'',note:'',completed:false,ts:Date.now(),planned:{km:0,vert:0,hrs:0}}; cur.push(a); fill(a); added++; }
         changed=true;
