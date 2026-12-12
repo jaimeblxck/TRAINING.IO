@@ -3309,7 +3309,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='12 Dec r103';
+const APP_BUILD='12 Dec r104';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -4352,14 +4352,12 @@ function buildWeekCard(){
   if(!getPlan()[wIdx]) return null;
   const days=[0,1,2,3,4,5,6].map(i=>{const dn=getSession(wIdx,i).day;return {i,ds:slotDate(wIdx,dn),acts:getDayActivities(wIdx,i).filter(a=>a.type!=='rest')};});
   if(!days.some(x=>x.acts.length)) return null;
-  let plKm=0,plV=0,plH=0,lgKm=0,lgV=0,lgH=0,sched=0;
+  let plKm=0,plV=0,plH=0,lgKm=0,lgV=0,lgH=0;
   // Same sums as the Plan page: only the activity types switched on under Daily Totals;
   // finished sessions count what you did, unfinished ones count what is planned.
-  const ct=CFG.countTypes||DEFAULT_COUNT_TYPES;
   days.forEach(x=>{
     const dp=getDayPlanned(wIdx,x.i,true), dt=getDayTotals(wIdx,x.i);
     plKm+=dp.km||0; plV+=dp.vert||0; plH+=dp.hrs||0; lgKm+=dt.km; lgV+=dt.vert; lgH+=dt.hrs;
-    if(x.ds<=td) x.acts.forEach(a=>{ if(ct.includes(a.type||'easy')){ const e=actEffective(a),pl=a.planned||{}; sched+=(pl.km||e.km||0); } });
   });
   const card=div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'14px',marginBottom:'12px'}});
   const head=div({style:{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:'10px'}});
@@ -4399,7 +4397,7 @@ function buildWeekCard(){
     r.appendChild(span({style:{fontSize:'10px',whiteSpace:'nowrap'}},[span({style:{color:c}},unit(done)),span({style:{color:'var(--text-mute)'}},' / '+unit(plan))]));
     return r;};
   const km=v=>Math.round(v)+'km', vt=v=>Math.round(v)+'m', hr=v=>{const m=Math.round(v*60);return Math.floor(m/60)+':'+String(m%60).padStart(2,'0')+'h';};
-  card.appendChild(bar('KM',lgKm,plKm,km,'#ffd166',sched)); card.appendChild(bar('VERT',lgV,plV,vt,'#a29bfe',null)); card.appendChild(bar('TIME',lgH,plH,hr,'#00c96e',null));
+  card.appendChild(bar('KM',lgKm,plKm,km,'#ffd166',null)); card.appendChild(bar('VERT',lgV,plV,vt,'#a29bfe',null)); card.appendChild(bar('TIME',lgH,plH,hr,'#00c96e',null));
   const nx=days.find(x=>x.ds>td&&x.acts.length);
   if(nx){ const a=nx.acts[0],e=actEffective(a);
     const tm=new Date(td+'T12:00:00'); tm.setDate(tm.getDate()+1);
