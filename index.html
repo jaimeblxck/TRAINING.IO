@@ -3309,7 +3309,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='12 Dec r104';
+const APP_BUILD='13 Dec r105';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -4348,9 +4348,13 @@ function buildBlockProgress(slim){
 }
 
 function buildWeekCard(){
-  const wIdx=curWeek()-1, td=today();
-  if(!getPlan()[wIdx]) return null;
-  const days=[0,1,2,3,4,5,6].map(i=>{const dn=getSession(wIdx,i).day;return {i,ds:slotDate(wIdx,dn),acts:getDayActivities(wIdx,i).filter(a=>a.type!=='rest')};});
+  const td=today(), cwI=curWeek()-1;
+  if(!getPlan()[cwI]) return null;
+  const mkDays=w=>[0,1,2,3,4,5,6].map(i=>{const dn=getSession(w,i).day;return {i,ds:slotDate(w,dn),acts:getDayActivities(w,i).filter(a=>a.type!=='rest')};});
+  // Once this week's review is done, show the upcoming week instead
+  let wIdx=cwI, nextView=false;
+  if(getPlan()[cwI+1]&&weekReview(cwI)&&mkDays(cwI+1).some(x=>x.acts.length)){ wIdx=cwI+1; nextView=true; }
+  const days=mkDays(wIdx);
   if(!days.some(x=>x.acts.length)) return null;
   let plKm=0,plV=0,plH=0,lgKm=0,lgV=0,lgH=0;
   // Same sums as the Plan page: only the activity types switched on under Daily Totals;
@@ -4361,7 +4365,7 @@ function buildWeekCard(){
   });
   const card=div({style:{background:'var(--bg-card)',border:'1px solid var(--border)',borderRadius:'12px',padding:'14px',marginBottom:'12px'}});
   const head=div({style:{display:'flex',justifyContent:'space-between',alignItems:'baseline',marginBottom:'10px'}});
-  head.appendChild(div({style:{fontFamily:"'Bebas Neue',cursive",fontSize:'15px',letterSpacing:'0.06em'}},'This Week'));
+  head.appendChild(div({style:{fontFamily:"'Bebas Neue',cursive",fontSize:'15px',letterSpacing:'0.06em'}},nextView?'Next Week':'This Week'));
   const wt=(TARGETS[wIdx]||{}).type||'';
   const nS=days.reduce((n,x)=>n+x.acts.length,0), nD=days.reduce((n,x)=>n+x.acts.filter(a=>a.completed).length,0);
   head.appendChild(span({style:{fontSize:'9px',letterSpacing:'0.1em',color:wt==='RACE'?'#fd79a8':'var(--text-mute)'}},(wt?wt+'  \u00b7  ':'')+nD+'/'+nS+' SESSIONS'));
@@ -4398,7 +4402,8 @@ function buildWeekCard(){
     return r;};
   const km=v=>Math.round(v)+'km', vt=v=>Math.round(v)+'m', hr=v=>{const m=Math.round(v*60);return Math.floor(m/60)+':'+String(m%60).padStart(2,'0')+'h';};
   card.appendChild(bar('KM',lgKm,plKm,km,'#ffd166',null)); card.appendChild(bar('VERT',lgV,plV,vt,'#a29bfe',null)); card.appendChild(bar('TIME',lgH,plH,hr,'#00c96e',null));
-  const nx=days.find(x=>x.ds>td&&x.acts.length);
+  let nx=days.find(x=>x.ds>td&&x.acts.length);
+  if(!nx&&getPlan()[wIdx+1]) nx=mkDays(wIdx+1).find(x=>x.ds>td&&x.acts.length);
   if(nx){ const a=nx.acts[0],e=actEffective(a);
     const tm=new Date(td+'T12:00:00'); tm.setDate(tm.getDate()+1);
     const isTom=nx.ds===tm.toLocaleDateString('en-CA');
