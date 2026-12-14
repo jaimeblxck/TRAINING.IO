@@ -1900,7 +1900,7 @@ function showWorkoutBuilder(init,ctx){
       wo.blocks.forEach((b,bi)=>{
         const bc=cardEl(); const hd=div({style:{display:'flex',justifyContent:'space-between'}});
         hd.appendChild(tag(b.single?'STEP':'REPEATS',b.single?'#a29bfe':C.work));
-        if(b.single||wo.blocks.length>1) hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px',height:'20px'},onclick:()=>{wo.blocks.splice(bi,1);touch();draw();}},'Remove'));
+        hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px',height:'20px'},onclick:()=>{wo.blocks.splice(bi,1);touch();draw();}},'Remove'));
         bc.appendChild(hd);
         if(b.single){
           bc.appendChild(stepUi(b.work,'#a29bfe','Step',draw));
@@ -3314,7 +3314,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='15 Dec r106';
+const APP_BUILD='15 Dec r107';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
