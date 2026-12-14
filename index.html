@@ -1838,21 +1838,19 @@ function showWorkoutBuilder(init,ctx){
     };
     const seg=(opts,cur,cb)=>{ const r=div({style:{display:'flex',border:'1px solid var(--border-btn)',borderRadius:'6px',overflow:'hidden'}}); opts.forEach(([k,l])=>r.appendChild(btn({style:{flex:'1',padding:'9px 0',fontSize:'11px',border:'none',background:cur===k?'#b8ff4f22':'var(--bg-input)',color:cur===k?'#b8ff4f':'var(--text-mute)'},onclick:()=>{cb(k);}},l))); return r; };
     const targetUi=(t,redraw)=>{
-      const w=div({});
-      w.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.12em',color:'var(--text-mute)',margin:'6px 0 4px'}},'TARGET'));
-      w.appendChild(seg([['none','None'],['hr','HR'],['pace','Pace']],t.k,k=>{ t.k=k; if(k==='hr'&&t.a===undefined){t.a='';t.b='';} if(k==='pace'){ if(typeof t.a!=='string'||t.a.indexOf(':')<0){t.a='';t.b='';} } if(k==='hr'&&String(t.a).indexOf(':')>=0){t.a='';t.b='';} touch(); redraw(); }));
+      const w=div({style:{marginTop:'6px'}});
+      w.appendChild(seg([['none','No target'],['hr','HR'],['pace','Pace']],t.k,k=>{ t.k=k; if(k==='hr'&&t.a===undefined){t.a='';t.b='';} if(k==='pace'){ if(typeof t.a!=='string'||t.a.indexOf(':')<0){t.a='';t.b='';} } if(k==='hr'&&String(t.a).indexOf(':')>=0){t.a='';t.b='';} touch(); redraw(); }));
       if(t.k==='hr'||t.k==='pace'){
-        const g=div({class:'grid2',style:{marginTop:'6px'}});
         const isP=t.k==='pace';
-        w.appendChild(div({style:{marginTop:'6px'}},[seg([['r','Range'],['s','Single value']],t.single?'s':'r',k=>{ t.single=(k==='s'); touch(); redraw(); })]));
+        const row=div({style:{display:'flex',gap:'6px',alignItems:'center',marginTop:'6px'}});
         if(t.single){
-          g.style.gridTemplateColumns='1fr';
-          g.appendChild(div({},[lbl(isP?'Pace /km':'Target bpm'),isP?txt(t.a,v=>t.a=v,'3:42'):num(t.a,v=>t.a=v,'140')]));
+          row.appendChild(div({style:{flex:'1',minWidth:'0'}},[isP?txt(t.a,v=>t.a=v,'Pace /km (3:42)'):num(t.a,v=>t.a=v,'Bpm (140)')]));
         } else {
-          g.appendChild(div({},[lbl(isP?'Fast /km':'From bpm'),isP?txt(t.a,v=>t.a=v,'3:38'):num(t.a,v=>t.a=v,'131')]));
-          g.appendChild(div({},[lbl(isP?'Slow /km':'To bpm'),isP?txt(t.b,v=>t.b=v,'3:46'):num(t.b,v=>t.b=v,'147')]));
+          row.appendChild(div({style:{flex:'1',minWidth:'0'}},[isP?txt(t.a,v=>t.a=v,'Fast /km (3:38)'):num(t.a,v=>t.a=v,'From bpm (131)')]));
+          row.appendChild(div({style:{flex:'1',minWidth:'0'}},[isP?txt(t.b,v=>t.b=v,'Slow /km (3:46)'):num(t.b,v=>t.b=v,'To bpm (147)')]));
         }
-        w.appendChild(g);
+        row.appendChild(btn({style:{flex:'none',background:'transparent',border:'none',color:'var(--text-dim)',fontSize:'10px',textDecoration:'underline',padding:'4px'},onclick:()=>{ t.single=!t.single; touch(); redraw(); }},t.single?'Range':'Single'));
+        w.appendChild(row);
       }
       return w;
     };
@@ -1869,16 +1867,23 @@ function showWorkoutBuilder(init,ctx){
       border:'1px solid '+(st.lap?'#b8ff4f':'var(--border-btn)'),background:st.lap?'#b8ff4f22':'transparent',color:st.lap?'#b8ff4f':'var(--text-dim)'},
       onclick:()=>{st.lap=!st.lap;touch();redraw();}},(st.lap?'\u2713 ':'')+'Ends on lap press (duration is an estimate)');
     const stepUi=(st,color,label,redraw,opts)=>{
-      const w=div({style:{borderLeft:'2px solid '+color+'66',paddingLeft:'10px',margin:'6px 0 10px'}});
-      const hd=div({style:{display:'flex',justifyContent:'space-between'}}); hd.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.12em',color:color}},label.toUpperCase()));
-      if(opts&&opts.remove) hd.appendChild(btn({style:{background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px'},onclick:()=>{opts.remove();touch();redraw();}},'Remove'));
-      w.appendChild(hd);
-      const r=div({style:{display:'flex',gap:'8px',margin:'6px 0'}});
-      r.appendChild(div({style:{flex:'1'}},[num(st.v,v=>st.v=v,'0')]));
-      r.appendChild(div({style:{flex:'2.2'}},[seg([['min','Min'],['sec','Sec'],['km','Km'],['m','M']],st.u||'min',k=>{st.u=k;touch();redraw();})]));
+      const defI=(label==='Recovery')?'rest':'active'; const cur=st.int||defI;
+      const col=cur==='rest'?C.rec:(label==='Recovery'?C.work:color);
+      const w=div({style:{borderLeft:'2px solid '+col+'66',paddingLeft:'10px',margin:'6px 0 10px'}});
+      // 1. type
+      const top=div({style:{display:'flex',gap:'8px',alignItems:'center'}});
+      top.appendChild(div({style:{flex:'1'}},[seg([['active','Work'],['rest','Recovery']],cur,k=>{st.int=k;touch();redraw();})]));
+      if(opts&&opts.remove) top.appendChild(btn({style:{flex:'none',background:'transparent',border:'none',color:'var(--text-mute)',fontSize:'10px'},onclick:()=>{opts.remove();touch();redraw();}},'Remove'));
+      w.appendChild(top);
+      // 2. duration / lap
+      const r=div({style:{display:'flex',gap:'6px',margin:'6px 0',alignItems:'stretch'}});
+      r.appendChild(div({style:{flex:'1',minWidth:'0'}},[num(st.v,v=>st.v=v,'0')]));
+      r.appendChild(div({style:{flex:'2.4'}},[seg([['min','Min'],['sec','Sec'],['km','Km'],['m','M']],st.u||'min',k=>{st.u=k;touch();redraw();})]));
+      r.appendChild(btn({style:{flex:'none',padding:'0 10px',borderRadius:'6px',fontSize:'11px',border:'1px solid '+(st.lap?'#b8ff4f':'var(--border-btn)'),background:st.lap?'#b8ff4f22':'transparent',color:st.lap?'#b8ff4f':'var(--text-dim)'},onclick:()=>{st.lap=!st.lap;touch();redraw();}},(st.lap?'\u2713 ':'')+'Lap'));
       w.appendChild(r);
-      { const defI=(label==='Recovery')?'rest':'active'; w.appendChild(div({style:{margin:'6px 0'}},[seg([['active','Work step'],['rest','Recovery step']],st.int||defI,k=>{st.int=k;touch();redraw();})])); }
-      w.appendChild(lapUi(st,redraw)); w.appendChild(targetUi(st.t,redraw)); w.appendChild(noteUi(st)); return w;
+      if(st.lap) w.appendChild(div({style:{fontSize:'9px',color:'var(--text-mute)',margin:'-2px 0 4px'}},'Ends on lap press (duration is an estimate)'));
+      // 3. target, 4. note
+      w.appendChild(targetUi(st.t,redraw)); w.appendChild(noteUi(st)); return w;
     };
     const draw=()=>{
       body.innerHTML='';
@@ -3309,7 +3314,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='13 Dec r105';
+const APP_BUILD='15 Dec r106';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
@@ -6600,9 +6605,21 @@ function buildIcuToday(showBar){
     };
     mk('RPE (1 easy, 10 maximal)',[1,2,3,4,5,6,7,8,9,10].map(n=>[String(n),String(n)]),'exec');
     mk('PERFORMANCE vs PLAN',[['1','Poor'],['2','Below'],['3','Met'],['4','Solid'],['5','Beat']],'perf');
-    const fin=(save)=>{ const acts=getDayActivities(p.w,p.d); const a=acts.find(x=>x.id===p.id); if(a){ if(save){ if(st.exec) a.exec=st.exec; if(st.perf) a.perf=st.perf; } delete a.rate; saveDayActivities(p.w,p.d,acts); } render(); };
+    const hrsA=parseFloat(p.a.actualHrs)||0;
+    if(hrsA>=1.5){
+      st.carb=p.a.fuelCarbsG||''; st.fluid=p.a.fuelFluidMl||''; st.sod=p.a.fuelSodiumMg||''; st.gut=p.a.fuelGut||'';
+      card.appendChild(div({style:{fontSize:'9px',letterSpacing:'0.1em',color:'var(--text-dim)'}},'FUEL (optional)'));
+      const fg=div({class:'grid3',style:{margin:'4px 0 8px'}});
+      [['Carbs (g)','carb'],['Fluid (ml)','fluid'],['Sodium (mg)','sod']].forEach(f=>{
+        const i=inp({type:'number',value:st[f[1]],placeholder:f[0],style:{background:'var(--bg-input)',border:'1px solid var(--border)',color:'var(--text)',padding:'8px',borderRadius:'6px',fontSize:'12px',outline:'none',width:'100%'}});
+        i.setAttribute('inputmode','numeric'); i.addEventListener('input',()=>{ st[f[1]]=i.value; }); fg.appendChild(i);
+      });
+      card.appendChild(fg);
+      mk('GUT',[['5','Great'],['4','Good'],['3','OK'],['2','Uneasy'],['1','Distress']],'gut');
+    }
+    const fin=(save)=>{ const acts=getDayActivities(p.w,p.d); const a=acts.find(x=>x.id===p.id); if(a){ if(save){ if(st.exec) a.exec=st.exec; if(st.perf) a.perf=st.perf; if(hrsA>=1.5){ if(st.carb!=='') a.fuelCarbsG=String(st.carb); if(st.fluid!=='') a.fuelFluidMl=String(st.fluid); if(st.sod!=='') a.fuelSodiumMg=String(st.sod); if(st.gut) a.fuelGut=String(st.gut); } } delete a.rate; saveDayActivities(p.w,p.d,acts); } render(); };
     const br=div({style:{display:'flex',gap:'8px'}});
-    br.appendChild(btn({class:'btn',style:{flex:'2'},onclick:()=>{ if(!st.exec&&!st.perf) return; fin(true); }},'Save'));
+    br.appendChild(btn({class:'btn',style:{flex:'2'},onclick:()=>{ if(!st.exec&&!st.perf&&!st.carb&&!st.fluid&&!st.sod&&!st.gut) return; fin(true); }},'Save'));
     br.appendChild(btn({class:'btn-ghost',style:{flex:'1'},onclick:()=>fin(false)},'Skip'));
     card.appendChild(br); wrap.appendChild(card);
   });
