@@ -2000,7 +2000,7 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
         background:isActive?color+'30':'#0a0a18',
         border:'1px solid '+(isActive?color:'#2a2a4a'),
         color:isActive?color:'#555'},
-        onclick:()=>{ type=t; renderTypeBtns(); if(pmBuild) pmBuild(); updatePaceBox(); }},
+        onclick:()=>{ type=t; renderTypeBtns(); if(pmBuild) pmBuild(); updatePaceBox(); if(typeof updateLogVis==='function') updateLogVis(); }},
         TL[t]||t.toUpperCase());
       typeBtns.appendChild(b);
     });
@@ -2170,12 +2170,15 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
 
   const logWrap=div({style:{marginBottom:'14px'}});
   logWrap.appendChild(lbl('Session log'));
-  const lta=el('textarea',{class:'inp',rows:'4',placeholder:'Paste a Hevy text export or type sets, e.g. Squat 4x5 @ 90kg'},slog);
+  const lta=el('textarea',{class:'inp',rows:'4',placeholder:'Log workout here'},slog);
   lta.style.fontSize='12px'; lta.style.lineHeight='1.5'; lta.style.whiteSpace='pre'; lta.style.overflowX='auto';
   lta.setAttribute('wrap','off'); lta.setAttribute('spellcheck','false'); lta.setAttribute('autocapitalize','off');
   lta.addEventListener('input',()=>slog=lta.value);
   logWrap.appendChild(lta);
   sheet.appendChild(logWrap);
+  function logOff(){ return isPaceType(type)||type==='ride'; }
+  function updateLogVis(){ logWrap.style.display=logOff()?'none':''; }
+  updateLogVis();
 
   const btnRow=div({style:{display:'flex',gap:'8px'}});
   function persistAct(){
@@ -2190,7 +2193,7 @@ function showActivityModal(wIdx, dIdx, aIdx, planSession){
       ts:Date.now()
     };
     if(existing.detail) baseAct.detail=existing.detail;
-    if(slog&&slog.trim()) baseAct.log=slog;
+    if(slog&&slog.trim()&&!logOff()) baseAct.log=slog;
     if(wo) baseAct.wo=wo; if(woEv) baseAct.woEv=woEv; if(wo&&woStale) baseAct.woStale=true;
     if(!existing.id) existing.id=baseAct.id;
     if(planning){
@@ -3325,7 +3328,7 @@ function debriefLines(){
   return {lines:L,json:js};
 }
 
-const APP_BUILD='16 Dec r108';
+const APP_BUILD='16 Dec r109';
 let TODAY_EXP=null;
 function revDismissed(){ try{ return JSON.parse(lsGet('utmb_revdismiss_v1')||'[]'); }catch(e){ return []; } }
 function dismissReview(i){ const d=revDismissed(); if(d.indexOf(i)<0) d.push(i); lsSet('utmb_revdismiss_v1',JSON.stringify(d)); }
